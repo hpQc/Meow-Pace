@@ -28,7 +28,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.infinite.progress.ui.icons.AppIcons
-import com.infinite.progress.ui.component.BackToTopButton
 import com.infinite.progress.ui.component.ScrollToTopEffect
 import com.infinite.progress.ui.nav.Routes
 
@@ -93,6 +92,5 @@ fun MoreScreen(onOpen: (String) -> Unit) {
             }
         }
     }
-    BackToTopButton(listState, Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 16.dp))
     }
 }

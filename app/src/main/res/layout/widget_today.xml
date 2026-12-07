@@ -46,7 +46,9 @@
         android:maxLines="1"
         android:ellipsize="end" />
 
-    <View
+    <!-- 分隔线：RemoteViews 只支持有限的控件，裸 <View> 不被支持会导致「载入窗口出现问题」，
+         这里改用 1dp 高的 TextView 画一条线。 -->
+    <TextView
         android:layout_width="match_parent"
         android:layout_height="1dp"
         android:layout_marginTop="6dp"

@@ -82,7 +82,6 @@ import com.infinite.progress.data.model.DayActivity
 import com.infinite.progress.data.model.StatsOverview
 import com.infinite.progress.data.model.Task
 import com.infinite.progress.ui.component.CollapsibleSection
-import com.infinite.progress.ui.component.BackToTopButton
 import com.infinite.progress.ui.component.CompletionEffectBox
 import com.infinite.progress.ui.component.DailyBadge
 import com.infinite.progress.ui.component.EmptyHint
@@ -223,7 +222,6 @@ fun HomeScreen(
                 }
                 item(key = "abandoned") { AbandonedSection(ui.abandoned, vm::restore) }
             }
-            BackToTopButton(homeListState, Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 16.dp))
             }
             }
         }

@@ -55,7 +55,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.infinite.progress.data.model.Exercise
 import com.infinite.progress.data.model.ExercisePlan
-import com.infinite.progress.ui.component.BackToTopButton
 import com.infinite.progress.ui.component.ScrollToTopEffect
 import com.infinite.progress.ui.component.HeatmapSection
 import com.infinite.progress.ui.icons.AppIcons
@@ -140,10 +139,6 @@ fun WorkoutScreen(vm: WorkoutViewModel = viewModel()) {
             )
         }
     }
-    BackToTopButton(
-        listState,
-        Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 16.dp),
-    )
     }
 
     if (creating || editing != null) {

@@ -52,7 +52,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.infinite.progress.ui.component.HeatmapSection
-import com.infinite.progress.ui.component.BackToTopButton
 import com.infinite.progress.ui.component.ScrollToTopEffect
 import com.infinite.progress.ui.icons.AppIcons
 import kotlin.math.atan2
@@ -148,10 +147,6 @@ fun MetronomeScreen(vm: MetronomeViewModel = viewModel()) {
                     )
                 }
             }
-            BackToTopButton(
-                listState,
-                Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 16.dp),
-            )
             }
         }
     }

@@ -5,13 +5,10 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.os.Build
 import android.window.BackEvent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -223,19 +220,11 @@ fun AppNavHost(nav: NavHostController) {
                     }
                 }
             }
-            // 全局唯一底栏：浮层，不占布局。
-            // 用 AnimatedVisibility 平滑进出：从主 Tab 进二级页（如点右下角 GitHub 留言板）时，
-            // 底栏不再「啪」一下瞬间消失造成闪烁/像先于页面一步打开，而是跟页面一起淡出淡入。
-            AnimatedVisibility(
-                visible = barVisible,
-                enter = fadeIn(tween(if (motion) 180 else 0)) +
-                    slideInVertically(tween(if (motion) 200 else 0)) { it },
-                exit = fadeOut(tween(if (motion) 140 else 0)) +
-                    slideOutVertically(tween(if (motion) 160 else 0)) { it },
-                modifier = Modifier.align(Alignment.BottomCenter),
-            ) {
+            // 全局唯一底栏：浮层，不占布局
+            if (barVisible) {
                 Box(
                     Modifier
+                        .align(Alignment.BottomCenter)
                         .graphicsLayer { translationX = if (pbActive) a1 else 0f }
                         .onSizeChanged { barHeightPx = it.height.toFloat() },
                 ) {

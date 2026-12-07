@@ -71,7 +71,6 @@ import com.infinite.progress.ui.component.CompletionEffectBox
 import com.infinite.progress.ui.component.FxSound
 import com.infinite.progress.ui.component.LocalCompleteFx
 import com.infinite.progress.ui.component.CollapsibleSection
-import com.infinite.progress.ui.component.BackToTopButton
 import com.infinite.progress.ui.component.ScrollToTopEffect
 import com.infinite.progress.ui.component.DailyBadge
 import com.infinite.progress.ui.component.EmptyHint
@@ -120,11 +119,7 @@ fun TasksScreen(vm: TasksViewModel = viewModel()) {
                 )
             },
             floatingActionButton = {
-                if (!wide) Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    BackToTopButton(tasksListState)
+                if (!wide) {
                     FloatingActionButton(onClick = { creating = true }) {
                         Icon(AppIcons.Add, contentDescription = "新建任务")
                     }
