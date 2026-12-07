@@ -23,6 +23,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 
 /**
  * 首页下拉刷新（自绘，替代会偶发"卡住不回缩"的 Material PullToRefresh）：
@@ -52,6 +53,16 @@ fun PullRefreshContainer(
     // 刷新中停在触发位显示转圈；刷新结束一定弹回 0
     LaunchedEffect(refreshing) {
         if (refreshing) animatePull(trigger) else animatePull(0f)
+    }
+
+    // 兜底：松手若不带惯性（onPreFling 可能不触发），pull 会卡在中间 → 表现为一直转圈/不回退。
+    // 位移停止变化 ~380ms 视为松手：过阈值就刷新，否则弹回。
+    LaunchedEffect(pull, refreshing) {
+        if (refreshing || pull <= 0f) return@LaunchedEffect
+        delay(380)
+        if (!refreshing && pull > 0f) {
+            if (pull >= trigger) onRefresh() else animatePull(0f)
+        }
     }
 
     val connection = remember(refreshing) {
