@@ -1,0 +1,4 @@
+[target.aarch64-linux-android]
+ar = "D:/AIWork/toolchain/ndk/android-ndk-r27/toolchains/llvm/prebuilt/windows-x86_64/bin/llvm-ar.exe"
+linker = "D:/AIWork/toolchain/ndk/android-ndk-r27/toolchains/llvm/prebuilt/windows-x86_64/bin/clang.exe"
+rustflags = ["-Clink-arg=--target=aarch64-linux-android26"]

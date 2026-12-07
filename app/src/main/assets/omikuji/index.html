@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#140c0a">
+  <title>御神籤 · 3D 日式竹筒抽签</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="desktop-stage">
+    <main id="phone-frame" class="phone-frame" aria-label="日式竹筒抽签手机视图">
+      <!-- Subtle phone speaker notch on desktop preview -->
+      <div class="phone-notch" aria-hidden="true">
+        <span class="notch-speaker"></span>
+        <span class="notch-camera"></span>
+      </div>
+
+      <!-- Layered Procedural Canvases -->
+      <canvas id="bg-canvas" class="stage-layer bg-layer" aria-hidden="true"></canvas>
+      <canvas id="gl-canvas" class="stage-layer gl-layer" aria-label="3D 竹筒抽签交互区"></canvas>
+      <canvas id="fx-canvas" class="stage-layer fx-layer" aria-hidden="true"></canvas>
+
+      <!-- Dramatic Gacha Vignette & Focus Frame -->
+      <div id="focus-vignette" class="focus-vignette" aria-hidden="true"></div>
+      <div id="flash-overlay" class="flash-overlay" aria-hidden="true"></div>
+
+      <!-- Top Navigation HUD -->
+      <header class="top-hud">
+        <div class="brand-badge">
+          <span class="shrine-crest" aria-hidden="true">⛩</span>
+          <div class="brand-text">
+            <h1>御神籤</h1>
+            <p class="subtitle">OMIKUJI · 神明指引</p>
+          </div>
+        </div>
+
+        <div class="hud-actions">
+          <button id="btn-mute" class="icon-btn" type="button" title="音效开关" aria-label="切换音效">
+            <svg class="icon-svg icon-sound-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M11 5L6 9H2v6h4l5 4V5z"/>
+              <path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
+              <path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>
+            </svg>
+            <svg class="icon-svg icon-sound-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M11 5L6 9H2v6h4l5 4V5z"/>
+              <line x1="23" y1="9" x2="17" y2="15"/>
+              <line x1="17" y1="9" x2="23" y2="15"/>
+            </svg>
+          </button>
+          <button id="btn-history" class="icon-btn" type="button" title="抽签历史" aria-label="查看抽签历史">
+            <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="12" r="9"/>
+              <polyline points="12 7 12 12 15 15"/>
+            </svg>
+            <span id="history-badge" class="badge-dot" hidden>0</span>
+          </button>
+          <button id="btn-settings" class="icon-btn" type="button" title="设置与调试" aria-label="打开设置与调试">
+            <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="12" r="3"/>
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1z"/>
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <!-- Live Debug / Status Pill -->
+      <div id="status-strip" class="status-strip">
+        <span id="pity-pill" class="pill-chip">保底: 0 / 10</span>
+        <span id="force-pill" class="pill-chip pill-warn" hidden>调试锁定: 大吉</span>
+      </div>
+
+      <!-- Gacha Center Focus Prompt (visible during charge/emergence) -->
+      <div id="gacha-callout" class="gacha-callout" aria-hidden="true">
+        <div class="callout-ring"></div>
+        <p id="gacha-callout-text">神意凝聚中…</p>
+      </div>
+
+      <!-- Bottom Interactive Controls -->
+      <footer id="bottom-controls" class="bottom-controls">
+        <div id="shake-meter-wrap" class="shake-meter-wrap">
+          <div class="shake-meter-track">
+            <div id="shake-meter-fill" class="shake-meter-fill"></div>
+          </div>
+          <p id="prompt-hint" class="prompt-hint">摇晃手机 · 拖拽竹筒 · 或长按下方按钮抽签</p>
+        </div>
+
+        <button id="btn-motion-perm" class="perm-btn" type="button" hidden>
+          开启手机摇一摇传感器权限
+        </button>
+
+        <div class="cta-row">
+          <button id="btn-shake-hold" class="shake-cta-btn" type="button">
+            <span class="cta-glow" aria-hidden="true"></span>
+            <span class="cta-label">按住摇筒抽签</span>
+            <span class="cta-sub">点击也可直接请签 · 空格键</span>
+          </button>
+        </div>
+      </footer>
+
+      <!-- Stick Flash Banner (before full paper slip opens) -->
+      <section id="stick-banner" class="stick-banner" hidden aria-live="polite">
+        <div class="stick-banner-inner">
+          <span id="banner-stick-num" class="banner-stick-num">第 一 番</span>
+          <h2 id="banner-tier" class="banner-tier">大 吉</h2>
+          <p id="banner-sub" class="banner-sub">点击展开御神签</p>
+        </div>
+      </section>
+
+      <!-- Paper Omikuji Result Modal -->
+      <section id="reveal-overlay" class="reveal-overlay" hidden aria-modal="true" role="dialog" aria-label="抽签结果">
+        <div class="reveal-backdrop"></div>
+        <div id="omikuji-card" class="omikuji-card">
+          <div class="omikuji-paper-texture" aria-hidden="true"></div>
+
+          <!-- Top Shrine Header -->
+          <div class="paper-header">
+            <span class="paper-shrine-name">樱月神社 · 御神籤</span>
+            <span id="result-stick-no" class="paper-stick-no">第一番</span>
+          </div>
+
+          <!-- Fortune Tier Banner + Stamp -->
+          <div class="paper-tier-row">
+            <div class="tier-emblem">
+              <span id="result-tier-badge" class="tier-kanji">大吉</span>
+              <span id="result-tier-romaji" class="tier-romaji">DAIKICHI</span>
+            </div>
+            <div class="hanko-seal" aria-hidden="true">
+              <span>神</span><span>佑</span>
+            </div>
+          </div>
+
+          <div class="paper-divider"></div>
+
+          <!-- Classical Poem & Meaning -->
+          <div class="paper-poem-box">
+            <p id="result-poem" class="paper-poem"></p>
+            <p id="result-meaning" class="paper-meaning"></p>
+          </div>
+
+          <!-- 8 Category Grid -->
+          <div id="result-aspects" class="paper-aspects"></div>
+
+          <!-- Actions -->
+          <div class="paper-actions">
+            <button id="btn-tie-fortune" class="paper-btn secondary" type="button">收好此签</button>
+            <button id="btn-draw-again" class="paper-btn primary" type="button">再摇一签</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- History Drawer -->
+      <section id="history-modal" class="drawer-modal" hidden aria-modal="true" role="dialog" aria-label="历史抽签记录">
+        <div class="drawer-backdrop" data-close="history-modal"></div>
+        <div class="drawer-sheet">
+          <header class="drawer-header">
+            <div>
+              <h2>参拜抽签记录</h2>
+              <p id="history-summary" class="drawer-sub">共 0 次记录</p>
+            </div>
+            <div class="drawer-header-actions">
+              <button id="btn-clear-history" class="text-danger-btn" type="button">清空记录</button>
+              <button class="close-drawer-btn" type="button" data-close="history-modal" aria-label="关闭">✕</button>
+            </div>
+          </header>
+
+          <div id="clear-confirm-bar" class="confirm-bar" hidden>
+            <span>确定要清除全部抽签历史吗？</span>
+            <div class="confirm-bar-btns">
+              <button id="btn-confirm-clear" class="confirm-yes" type="button">确认清除</button>
+              <button id="btn-cancel-clear" class="confirm-no" type="button">取消</button>
+            </div>
+          </div>
+
+          <div id="history-list" class="history-list"></div>
+        </div>
+      </section>
+
+      <!-- Settings & Debug Drawer -->
+      <section id="settings-modal" class="drawer-modal" hidden aria-modal="true" role="dialog" aria-label="设置与调试面板">
+        <div class="drawer-backdrop" data-close="settings-modal"></div>
+        <div class="drawer-sheet settings-sheet">
+          <header class="drawer-header">
+            <div>
+              <h2>设置与调试点</h2>
+              <p class="drawer-sub">概率、摇晃物理、镜头演出与音效调试</p>
+            </div>
+            <button class="close-drawer-btn" type="button" data-close="settings-modal" aria-label="关闭">✕</button>
+          </header>
+
+          <div class="settings-body">
+            <!-- Quick Test Actions -->
+            <div class="setting-group">
+              <h3>快速调试触发</h3>
+              <div class="debug-quick-grid">
+                <button id="btn-debug-shake" class="debug-action-btn accent" type="button">模拟摇一摇抽签</button>
+                <button id="btn-debug-sfx-rattle" class="debug-action-btn" type="button">试听竹签声</button>
+                <button id="btn-debug-sfx-riser" class="debug-action-btn" type="button">试听聚力音</button>
+                <button id="btn-debug-sfx-gold" class="debug-action-btn" type="button">试听出金音</button>
+              </div>
+            </div>
+
+            <!-- Outcome & Probability Weights -->
+            <div class="setting-group">
+              <div class="group-title-row">
+                <h3>签运概率与保底调试</h3>
+                <button id="btn-reset-weights" class="mini-link-btn" type="button">重置权重</button>
+              </div>
+
+              <label class="control-row">
+                <span>强制下次签运</span>
+                <select id="set-force-tier">
+                  <option value="auto">随机（按权重与保底）</option>
+                  <option value="大吉">强制：大吉（SSR 金光）</option>
+                  <option value="吉">强制：吉（暖橙祥光）</option>
+                  <option value="中吉">强制：中吉（朱绯光华）</option>
+                  <option value="小吉">强制：小吉（翡翠清光）</option>
+                  <option value="末吉">强制：末吉（月白微光）</option>
+                  <option value="凶">强制：凶（紫冥雷印）</option>
+                </select>
+              </label>
+
+              <label class="control-row">
+                <span>大吉保底抽数 <strong id="val-pity">10</strong> 抽 (0=关)</span>
+                <input id="set-pity" type="range" min="0" max="20" step="1" value="10">
+              </label>
+
+              <label class="control-row">
+                <span>竹筒签数总量 <strong id="val-sticks">64</strong> 根</span>
+                <input id="set-sticks" type="range" min="16" max="100" step="4" value="64">
+              </label>
+
+              <div id="weight-sliders" class="weight-sliders"></div>
+            </div>
+
+            <!-- Motion & Camera Tuning -->
+            <div class="setting-group">
+              <h3>摇晃灵敏度与抽卡镜头</h3>
+
+              <label class="control-row">
+                <span>摇一摇触发阈值 <strong id="val-sensitivity">15</strong></span>
+                <input id="set-sensitivity" type="range" min="6" max="30" step="1" value="15">
+              </label>
+
+              <label class="control-row">
+                <span>抽卡动画倍速 <strong id="val-speed">1.0x</strong></span>
+                <input id="set-speed" type="range" min="0.5" max="2.0" step="0.1" value="1.0">
+              </label>
+
+              <label class="control-row">
+                <span>聚焦镜头拉近度 <strong id="val-zoom">1.0x</strong></span>
+                <input id="set-zoom" type="range" min="0.6" max="1.5" step="0.1" value="1.0">
+              </label>
+
+              <label class="switch-row">
+                <span>桌面端鼠标拖动摇筒</span>
+                <input id="set-drag-shake" type="checkbox" checked>
+              </label>
+            </div>
+
+            <!-- Audio & Haptics -->
+            <div class="setting-group">
+              <h3>程序化音效与震动</h3>
+
+              <label class="control-row">
+                <span>主音量 <strong id="val-volume">80%</strong></span>
+                <input id="set-volume" type="range" min="0" max="100" step="5" value="80">
+              </label>
+
+              <label class="switch-row">
+                <span>启用手机震动反馈 (Haptics)</span>
+                <input id="set-vibrate" type="checkbox" checked>
+              </label>
+            </div>
+
+            <!-- Custom Fortune Override -->
+            <div class="setting-group">
+              <h3>自定义调试签文（可选）</h3>
+              <p class="group-note">填写后，下一次抽签将使用此签诗覆盖默认文本，留空则使用内置签库。</p>
+              <input id="set-custom-poem" class="text-input" type="text" maxlength="40" placeholder="自定义签诗，如：春风得意马蹄疾">
+              <input id="set-custom-meaning" class="text-input" type="text" maxlength="80" placeholder="自定义解签白话，如：万事顺遂，所愿皆成。">
+            </div>
+
+            <div class="settings-footer-actions">
+              <button id="btn-reset-all" class="danger-outline-btn" type="button">恢复全部默认设置</button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script defer src="audio.js"></script>
+  <script defer src="fortunes.js"></script>
+  <script defer src="webgl-omikuji.js"></script>
+  <script defer src="app.js"></script>
+</body>
+</html>

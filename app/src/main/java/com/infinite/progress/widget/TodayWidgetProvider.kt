@@ -1,0 +1,101 @@
+package com.infinite.progress.widget
+
+import android.app.PendingIntent
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProvider
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.widget.RemoteViews
+import com.infinite.progress.MainActivity
+import com.infinite.progress.R
+import com.infinite.progress.data.AppJson
+import com.infinite.progress.data.model.Page
+import com.infinite.progress.data.model.StatsOverview
+import com.infinite.progress.data.model.Task
+import com.infinite.progress.data.model.TaskQuery
+import com.infinite.progress.data.model.TaskStatus
+import com.infinite.progress.rust.NativeBridge
+import java.io.File
+
+/**
+ * 桌面/负一屏小组件：今日进度 + 下一件事。
+ *
+ * 负一屏说明：这是标准 AppWidget，能否放进澎湃OS 负一屏取决于系统（部分机型只允许
+ * 小米自家「智能助理」卡片），装不上时桌面仍可正常添加。
+ */
+class TodayWidgetProvider : AppWidgetProvider() {
+
+    override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
+        ids.forEach { id -> render(context, manager, id) }
+    }
+
+    companion object {
+        /** 数据变化后由 App 主动刷新（桌面组件不会自己读库）。 */
+        fun refresh(context: Context) {
+            runCatching {
+                val manager = AppWidgetManager.getInstance(context) ?: return
+                val ids = manager.getAppWidgetIds(ComponentName(context, TodayWidgetProvider::class.java))
+                ids.forEach { id -> render(context, manager, id) }
+            }
+        }
+
+        private fun ensureNative(context: Context) {
+            if (!NativeBridge.available) {
+                NativeBridge.load()
+                runCatching { NativeBridge.initDb(File(context.filesDir, "app.db").absolutePath) }
+            }
+        }
+
+        private fun render(context: Context, manager: AppWidgetManager, id: Int) {
+            ensureNative(context)
+            val overview = runCatching {
+                AppJson.decodeFromString(StatsOverview.serializer(), NativeBridge.statsOverview(System.currentTimeMillis()))
+            }.getOrDefault(StatsOverview())
+            val planned = overview.todayCompleted + overview.plannedToday
+            val pct = if (planned > 0) overview.todayCompleted * 100 / planned else 100
+
+            val nextTitles = runCatching {
+                val q = TaskQuery(
+                    statuses = listOf(TaskStatus.ACTIVE),
+                    planDateEq = java.time.LocalDate.now().toString(),
+                    limit = 3,
+                )
+                val page = AppJson.decodeFromString(Page.serializer(Task.serializer()), NativeBridge.queryTasks(AppJson.encodeToString(TaskQuery.serializer(), q)))
+                page.items.map { it.title }
+            }.getOrDefault(emptyList())
+
+            val views = RemoteViews(context.packageName, R.layout.widget_today)
+            views.setTextViewText(R.id.widget_pct, "$pct%")
+            views.setTextViewText(
+                R.id.widget_progress,
+                if (planned > 0) "今天已完成 ${overview.todayCompleted} / $planned 项" else "今天还没有任务喵",
+            )
+            val taskIds = intArrayOf(R.id.widget_task1, R.id.widget_task2, R.id.widget_task3)
+            taskIds.forEachIndexed { i, id ->
+                val title = nextTitles.getOrNull(i)
+                if (title != null) {
+                    views.setTextViewText(id, "· $title")
+                    views.setViewVisibility(id, android.view.View.VISIBLE)
+                } else {
+                    views.setViewVisibility(id, android.view.View.GONE)
+                }
+            }
+            views.setOnClickPendingIntent(R.id.widget_title, openApp(context))
+            views.setOnClickPendingIntent(R.id.widget_task1, openApp(context))
+            manager.updateAppWidget(id, views)
+        }
+
+        private fun openApp(context: Context): PendingIntent {
+            val intent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            return PendingIntent.getActivity(
+                context,
+                0,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+        }
+    }
+}

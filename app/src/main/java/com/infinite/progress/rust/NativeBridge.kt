@@ -1,0 +1,84 @@
+package com.infinite.progress.rust
+
+/**
+ * JNI 声明（01 §8）。库名 interstellar → librust 产物 librust? 见 scripts/build-rust.ps1。
+ * 注意：so 名固定为 libinterstellar.so，System.loadLibrary("interstellar")。
+ */
+object NativeBridge {
+
+    @Volatile
+    var available: Boolean = false
+        private set
+
+    /** 显式加载，避免 object init 阶段抛 UnsatisfiedLinkError；失败不崩溃，降级为只读空数据。 */
+    fun load(): Boolean = try {
+        System.loadLibrary("interstellar")
+        available = true
+        true
+    } catch (t: Throwable) {
+        available = false
+        false
+    }
+
+    external fun initDb(path: String)
+
+    external fun queryTasks(queryJson: String): String
+    external fun statsOverview(nowMillis: Long): String
+    external fun heatmapBuckets(year: Int): String
+
+    external fun upsertTask(taskJson: String)
+    external fun completeTask(id: String, atMillis: Long)
+    external fun uncompleteTask(id: String, atMillis: Long)
+    external fun rollDailyForward(date: String)
+    external fun postponeTask(id: String, toDate: String)
+    external fun abandonTask(id: String, atMillis: Long)
+    external fun restoreTask(id: String)
+    external fun archiveTask(id: String, atMillis: Long)
+    external fun unarchiveTask(id: String)
+    external fun deleteTask(id: String)
+    external fun clearAll()
+
+    external fun schemaVersion(): Int
+    external fun exportTo(path: String, settingsJson: String): Boolean
+    external fun importFrom(path: String): Boolean
+
+    // 节拍器练习统计（schema v3）
+    external fun logPractice(date: String, seconds: Long)
+    external fun practiceSummary(): String
+    external fun practiceDays(year: Int): String
+
+    // 运动打卡（schema v5）
+    external fun listExercises(): String
+    external fun upsertExercise(exerciseJson: String)
+    external fun deleteExercise(id: String)
+    external fun logWorkout(id: String, exerciseId: String, date: String, reps: Long, atMillis: Long)
+    /** 休息日也算训练日：记一条休息标记（同一动作同一天只记一次）。 */
+    external fun logWorkoutRest(exerciseId: String, date: String, atMillis: Long)
+    external fun deleteWorkoutLog(id: String)
+    external fun workoutLogs(date: String): String
+    external fun workoutDays(year: Int): String
+    external fun workoutSummary(today: String): String
+
+    // 明日 TOP5 事件（schema v6）
+    external fun listTop5(date: String): String
+    external fun saveTop5(date: String, itemsJson: String)
+    external fun convertTop5(today: String): Long
+
+    // 按周训练计划（schema v7）
+    external fun listPlans(exerciseId: String): String
+    external fun savePlan(planJson: String)
+    external fun deletePlan(exerciseId: String, week: Long)
+
+    // 每日抽签（schema v9）
+    external fun saveOmikuji(drawJson: String)
+    external fun listOmikuji(limit: Long): String
+    external fun clearOmikuji()
+    /** 3D 版抽签：Rust 侧按权重+保底抽取、生成签诗/运势并落库。 */
+    external fun drawOmikuji(argsJson: String): String
+
+    /** 「数据」页只读统计（各表条数）。 */
+    external fun dataStats(): String
+
+    /** 任意区间汇总（打卡/练习/运动）。 */
+    external fun rangeStats(from: String, to: String): String
+}

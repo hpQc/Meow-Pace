@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.InfiniteProgress" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/pixel_bg</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+
+    <!-- 段一：AndroidX SplashScreen（core-splashscreen），由系统承接冷启动窗体。 -->
+    <style name="Theme.InfiniteProgress.Splash" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/pixel_bg</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash_logo</item>
+        <item name="postSplashScreenTheme">@style/Theme.InfiniteProgress</item>
+    </style>
+</resources>

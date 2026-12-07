@@ -1,0 +1,1017 @@
+//! SQLite 持久化层（01 §9）。版本化迁移，禁 DROP 重建丢数据。
+
+use crate::model::*;
+use rusqlite::{params, params_from_iter, types::Value, Connection, OptionalExtension, Result};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+pub const CURRENT_SCHEMA: i32 = 12;
+
+pub(crate) const SCHEMA_V1: &str = r#"
+CREATE TABLE IF NOT EXISTS task (
+  id TEXT PRIMARY KEY, title TEXT NOT NULL, note TEXT, priority INTEGER,
+  plan_date TEXT NOT NULL, due_at INTEGER, created_at INTEGER,
+  status INTEGER NOT NULL DEFAULT 0, completed_at INTEGER,
+  archived_at INTEGER, abandoned_at INTEGER, tags TEXT, linked_prev_id TEXT
+);
+CREATE TABLE IF NOT EXISTS checkin (
+  id TEXT PRIMARY KEY, task_id TEXT NOT NULL, date TEXT NOT NULL, at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_checkin_date ON checkin(date);
+CREATE INDEX IF NOT EXISTS idx_task_status_date ON task(status, plan_date);
+CREATE TABLE IF NOT EXISTS task_log (
+  id TEXT PRIMARY KEY, task_id TEXT NOT NULL, action INTEGER,
+  at INTEGER, from_date TEXT, to_date TEXT
+);
+"#;
+
+pub fn now_millis() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+pub fn local_date_from_millis(ms: i64) -> String {
+    use chrono::{Local, TimeZone};
+    Local
+        .timestamp_millis_opt(ms)
+        .single()
+        .unwrap_or_else(now_date)
+        .format("%Y-%m-%d")
+        .to_string()
+}
+
+fn now_date() -> chrono::DateTime<chrono::Local> {
+    chrono::Local::now()
+}
+
+pub fn open(path: &str) -> Result<Connection> {
+    let conn = Connection::open(path)?;
+    conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;")?;
+    migrate(&conn)?;
+    Ok(conn)
+}
+
+pub fn migrate(conn: &Connection) -> Result<()> {
+    let v: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    if v < 1 {
+        conn.execute_batch(SCHEMA_V1)?;
+        conn.execute_batch("PRAGMA user_version = 1;")?;
+    }
+    if v < 2 {
+        // v2：新增「每日必做」循环任务字段。用 ALTER 加列，绝不 DROP 重建（升级不丢数据）。
+        conn.execute_batch(
+            "BEGIN;
+             ALTER TABLE task ADD COLUMN daily INTEGER NOT NULL DEFAULT 0;
+             ALTER TABLE task ADD COLUMN last_done_date TEXT;
+             COMMIT;",
+        )?;
+        conn.execute_batch("PRAGMA user_version = 2;")?;
+    }
+    if v < 3 {
+        // v3：节拍器练习统计（陪伴日期 / 热力图数据源）。
+        conn.execute_batch(
+            "BEGIN;
+             CREATE TABLE IF NOT EXISTS practice (
+               date TEXT PRIMARY KEY,
+               seconds INTEGER NOT NULL DEFAULT 0,
+               sessions INTEGER NOT NULL DEFAULT 0
+             );
+             COMMIT;",
+        )?;
+        conn.execute_batch("PRAGMA user_version = 3;")?;
+    }
+    if v < 4 {
+        // v4：「长期目标」结束日 plan_end_date。ALTER 加列，升级不丢数据。
+        conn.execute_batch(
+            "BEGIN;
+             ALTER TABLE task ADD COLUMN plan_end_date TEXT;
+             COMMIT;",
+        )?;
+        conn.execute_batch("PRAGMA user_version = 4;")?;
+    }
+    if v < 5 {
+        // v5：运动打卡（动作定义 + 每完成一组的记录）。内置三个常见动作，开箱可用。
+        conn.execute_batch(
+            "BEGIN;
+             CREATE TABLE IF NOT EXISTS exercise (
+               id TEXT PRIMARY KEY, name TEXT NOT NULL,
+               reps INTEGER NOT NULL DEFAULT 10,
+               sets INTEGER NOT NULL DEFAULT 3,
+               rest_sec INTEGER NOT NULL DEFAULT 60,
+               sort INTEGER NOT NULL DEFAULT 0,
+               created_at INTEGER NOT NULL DEFAULT 0
+             );
+             CREATE TABLE IF NOT EXISTS workout_log (
+               id TEXT PRIMARY KEY, exercise_id TEXT NOT NULL,
+               date TEXT NOT NULL, reps INTEGER NOT NULL DEFAULT 0,
+               at INTEGER NOT NULL DEFAULT 0
+             );
+             CREATE INDEX IF NOT EXISTS idx_workout_date ON workout_log(date);
+             INSERT INTO exercise (id,name,reps,sets,rest_sec,sort,created_at) VALUES
+               ('crunch','仰卧起坐',20,3,60,0,0),
+               ('plank','平板支撑',1,3,60,1,0),
+               ('squat','深蹲',20,3,60,2,0);
+             COMMIT;",
+        )?;
+        conn.execute_batch("PRAGMA user_version = 5;")?;
+    }
+    if v < 6 {
+        // v6：动作加「每组时长」（自动训练计时用）+ 明日 TOP5 事件。
+        conn.execute_batch(
+            "BEGIN;
+             ALTER TABLE exercise ADD COLUMN work_sec INTEGER NOT NULL DEFAULT 45;
+             CREATE TABLE IF NOT EXISTS top5_event (
+               date TEXT NOT NULL,
+               slot INTEGER NOT NULL,
+               title TEXT NOT NULL DEFAULT '',
+               task_id TEXT,
+               PRIMARY KEY (date, slot)
+             );
+             COMMIT;",
+        )?;
+        conn.execute_batch("PRAGMA user_version = 6;")?;
+    }
+    if v < 7 {
+        // v7：按周递进的训练计划（第 1 周 1 组、第 2 周 3 组…）。
+        conn.execute_batch(
+            "BEGIN;
+             CREATE TABLE IF NOT EXISTS exercise_plan (
+               exercise_id TEXT NOT NULL,
+               week INTEGER NOT NULL,
+               sets INTEGER NOT NULL DEFAULT 1,
+               reps INTEGER NOT NULL DEFAULT 10,
+               PRIMARY KEY (exercise_id, week)
+             );
+             COMMIT;",
+        )?;
+        conn.execute_batch("PRAGMA user_version = 7;")?;
+    }
+    if v < 8 {
+        // v8：动作加「隔天做」开关（昨天做了，今天算完成/休息，不累加统计）。
+        conn.execute_batch(
+            "BEGIN;
+             ALTER TABLE exercise ADD COLUMN every_other_day INTEGER NOT NULL DEFAULT 0;
+             COMMIT;",
+        )?;
+        conn.execute_batch("PRAGMA user_version = 8;")?;
+    }
+    if v < 9 {
+        // v9：每日抽签历史（最多保留 100 条，写入时裁剪）。
+        conn.execute_batch(
+            "BEGIN;
+             CREATE TABLE IF NOT EXISTS omikuji_draw (
+               id TEXT PRIMARY KEY,
+               at INTEGER NOT NULL,
+               level TEXT NOT NULL,
+               message TEXT NOT NULL,
+               kind TEXT NOT NULL,
+               batch INTEGER NOT NULL DEFAULT 0
+             );
+             CREATE INDEX IF NOT EXISTS idx_omikuji_at ON omikuji_draw(at);
+             COMMIT;",
+        )?;
+        conn.execute_batch("PRAGMA user_version = 9;")?;
+    }
+    if v < 10 {
+        // v10：休息日也算训练日（「隔天」的休息日要计入训练天数与热力图）。
+        conn.execute_batch(
+            "BEGIN;
+             CREATE TABLE IF NOT EXISTS workout_rest (
+               date TEXT NOT NULL,
+               exercise_id TEXT NOT NULL,
+               at INTEGER NOT NULL DEFAULT 0,
+               PRIMARY KEY (date, exercise_id)
+             );
+             COMMIT;",
+        )?;
+        conn.execute_batch("PRAGMA user_version = 10;")?;
+    }
+    if v < 11 {
+        // v11：任务手动排序（长期目标 / 今天打卡各自可拖动排序，顺序也决定首页显示）。
+        conn.execute_batch(
+            "BEGIN;
+             ALTER TABLE task ADD COLUMN sort INTEGER NOT NULL DEFAULT 0;
+             COMMIT;",
+        )?;
+        conn.execute_batch("PRAGMA user_version = 11;")?;
+    }
+    if v < 12 {
+        // v12：3D 抽签重写所需的「第几番」与 8 类运势。
+        conn.execute_batch(
+            "BEGIN;
+             ALTER TABLE omikuji_draw ADD COLUMN stick_no INTEGER NOT NULL DEFAULT 0;
+             ALTER TABLE omikuji_draw ADD COLUMN aspects TEXT NOT NULL DEFAULT '';
+             COMMIT;",
+        )?;
+        conn.execute_batch("PRAGMA user_version = 12;")?;
+    }
+    Ok(())
+}
+
+pub fn save_omikuji(conn: &Connection, d: &OmikujiDraw) -> Result<()> {
+    conn.execute(
+        "INSERT OR REPLACE INTO omikuji_draw (id,at,level,message,kind,batch,stick_no,aspects) VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
+        params![d.id, d.at, d.level, d.message, d.kind, d.batch, d.stick_no, d.aspects],
+    )?;
+    // 历史只留最近 100 条
+    conn.execute(
+        "DELETE FROM omikuji_draw WHERE id NOT IN (SELECT id FROM omikuji_draw ORDER BY at DESC LIMIT 100)",
+        [],
+    )?;
+    Ok(())
+}
+
+pub fn list_omikuji(conn: &Connection, limit: i64) -> Result<Vec<OmikujiDraw>> {
+    let mut stmt = conn.prepare(
+        "SELECT id,at,level,message,kind,batch,stick_no,aspects FROM omikuji_draw ORDER BY at DESC LIMIT ?1",
+    )?;
+    let out = stmt
+        .query_map(params![limit], |r| {
+            Ok(OmikujiDraw {
+                id: r.get(0)?,
+                at: r.get(1)?,
+                level: r.get(2)?,
+                message: r.get(3)?,
+                kind: r.get(4)?,
+                batch: r.get(5)?,
+                stick_no: r.get::<_, Option<i64>>(6)?.unwrap_or(0),
+                aspects: r.get::<_, Option<String>>(7)?.unwrap_or_default(),
+            })
+        })?
+        .collect::<Result<Vec<OmikujiDraw>>>()?;
+    Ok(out)
+}
+
+pub fn clear_omikuji(conn: &Connection) -> Result<()> {
+    conn.execute("DELETE FROM omikuji_draw", [])?;
+    Ok(())
+}
+
+/// 3D 版每日抽签：按权重抽档位（带保底），生成签诗/解签/8 类运势并落库。
+/// 返回 (本次抽到的签, 抽完后的保底计数)。逻辑全在 Rust，UI 只管展示。
+pub fn draw_omikuji(
+    conn: &Connection,
+    count: i64,
+    pity: i64,
+    threshold: i64,
+    now: i64,
+) -> Result<(Vec<OmikujiDraw>, i64)> {
+    const TIERS: [(&str, i64); 6] = [
+        ("大吉", 6),
+        ("吉", 26),
+        ("中吉", 22),
+        ("小吉", 18),
+        ("末吉", 18),
+        ("凶", 10),
+    ];
+    const NAMES: [&str; 8] = ["事业", "学业", "健康", "人际", "财运", "爱情", "出行", "愿望"];
+
+    let mut state = (now as u64)
+        .wrapping_mul(6364136223846793005)
+        .wrapping_add(1442695040888963407);
+    let mut next = |m: u64| -> u64 {
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (state >> 33) % m.max(1)
+    };
+
+    let poem = |tier: &str| -> (&'static str, &'static str) {
+        match tier {
+            "大吉" => ("云开月正明", "万事顺遂，所愿皆成，宜把握良机。"),
+            "吉" => ("春风送暖来", "诸事渐顺，稳中有进，宜主动争取。"),
+            "中吉" => ("溪水绕青山", "平顺之中略有波折，耐心即可化解。"),
+            "小吉" => ("微雨润新芽", "小有收获，宜积少成多，勿急。"),
+            "末吉" => ("晚照映归途", "先难后易，守住本心终见晴。"),
+            _ => ("风急浪未平", "凡事谨慎，宜守不宜攻，静待转机。"),
+        }
+    };
+    let aspect_text = |tier: &str, i: usize| -> &'static str {
+        let good = ["顺遂", "有小成", "渐入佳境", "人缘佳", "有进账", "有缘", "平安", "可成"];
+        let bad = ["多阻滞", "需努力", "注意休息", "易生误会", "宜守财", "勿强求", "出行小心", "暂缓为宜"];
+        let mid = ["平稳", "按部就班", "尚可", "多沟通", "量入为出", "顺其自然", "顺利", "心诚则灵"];
+        match tier {
+            "大吉" | "吉" => good[i],
+            "凶" | "末吉" => bad[i],
+            _ => mid[i],
+        }
+    };
+
+    let mut pity_cur = pity;
+    let batch = if count > 1 { 1 } else { 0 };
+    let mut out: Vec<OmikujiDraw> = Vec::new();
+    for i in 0..count.max(1) {
+        let tier: String = if threshold > 0 && pity_cur + 1 >= threshold {
+            "大吉".to_string()
+        } else {
+            let roll = next(100) as i64;
+            let mut acc = 0i64;
+            let mut chosen = "吉";
+            for (t, w) in TIERS.iter() {
+                acc += *w;
+                if roll < acc {
+                    chosen = t;
+                    break;
+                }
+            }
+            chosen.to_string()
+        };
+        if tier == "大吉" {
+            pity_cur = 0;
+        } else {
+            pity_cur += 1;
+        }
+        let stick = (next(64) as i64) + 1;
+        let (p, m) = poem(&tier);
+        let mut aspects = Vec::new();
+        for (idx, name) in NAMES.iter().enumerate() {
+            aspects.push(serde_json::json!({ "name": name, "text": aspect_text(&tier, idx) }));
+        }
+        let d = OmikujiDraw {
+            id: uuid::Uuid::new_v4().to_string(),
+            at: now + i,
+            level: tier,
+            message: p.to_string(),
+            kind: m.to_string(),
+            batch,
+            stick_no: stick,
+            aspects: serde_json::to_string(&aspects).unwrap_or_else(|_| "[]".into()),
+        };
+        save_omikuji(conn, &d)?;
+        out.push(d);
+    }
+    Ok((out, pity_cur))
+}
+
+/// 「数据」页只读统计：各表条数，供用户看当前存了多少数据。
+pub fn data_stats(conn: &Connection) -> Result<serde_json::Value> {
+    let count = |sql: &str| -> i64 { conn.query_row(sql, [], |r| r.get(0)).unwrap_or(0) };
+    Ok(serde_json::json!({
+        "tasks": count("SELECT COUNT(*) FROM task"),
+        "activeTasks": count("SELECT COUNT(*) FROM task WHERE status=0"),
+        "completedTasks": count("SELECT COUNT(*) FROM task WHERE status=1"),
+        "archivedTasks": count("SELECT COUNT(*) FROM task WHERE status=2"),
+        "checkins": count("SELECT COUNT(*) FROM checkin"),
+        "taskLogs": count("SELECT COUNT(*) FROM task_log"),
+        "practiceDays": count("SELECT COUNT(*) FROM practice"),
+        "exercises": count("SELECT COUNT(*) FROM exercise"),
+        "workoutLogs": count("SELECT COUNT(*) FROM workout_log"),
+        "top5": count("SELECT COUNT(*) FROM top5_event"),
+        "plans": count("SELECT COUNT(*) FROM exercise_plan"),
+        "omikuji": count("SELECT COUNT(*) FROM omikuji_draw"),
+    }))
+}
+
+pub fn list_plans(conn: &Connection, exercise_id: &str) -> Result<Vec<ExercisePlan>> {    let mut stmt = conn.prepare(
+        "SELECT exercise_id, week, sets, reps FROM exercise_plan WHERE exercise_id = ?1 ORDER BY week",
+    )?;
+    let out = stmt
+        .query_map(params![exercise_id], |r| {
+            Ok(ExercisePlan {
+                exercise_id: r.get(0)?,
+                week: r.get(1)?,
+                sets: r.get(2)?,
+                reps: r.get(3)?,
+            })
+        })?
+        .collect::<Result<Vec<ExercisePlan>>>()?;
+    Ok(out)
+}
+
+pub fn save_plan(conn: &Connection, p: &ExercisePlan) -> Result<()> {
+    conn.execute(
+        "INSERT INTO exercise_plan (exercise_id, week, sets, reps) VALUES (?1,?2,?3,?4)
+         ON CONFLICT(exercise_id, week) DO UPDATE SET sets=excluded.sets, reps=excluded.reps",
+        params![p.exercise_id, p.week, p.sets, p.reps],
+    )?;
+    Ok(())
+}
+
+pub fn delete_plan(conn: &Connection, exercise_id: &str, week: i64) -> Result<()> {
+    conn.execute(
+        "DELETE FROM exercise_plan WHERE exercise_id = ?1 AND week = ?2",
+        params![exercise_id, week],
+    )?;
+    Ok(())
+}
+
+/// 读取某天的 TOP5 事件（按 slot 升序）。
+pub fn list_top5(conn: &Connection, date: &str) -> Result<Vec<Top5Event>> {
+    let mut stmt =
+        conn.prepare("SELECT slot, title, task_id FROM top5_event WHERE date = ?1 ORDER BY slot")?;
+    let out = stmt
+        .query_map(params![date], |r| {
+            Ok(Top5Event { slot: r.get(0)?, title: r.get(1)?, task_id: r.get(2)? })
+        })?
+        .collect::<Result<Vec<Top5Event>>>()?;
+    Ok(out)
+}
+
+/// 整体保存某天的 TOP5（空标题即删除该槽位）。
+pub fn save_top5(conn: &Connection, date: &str, items: &[Top5Event]) -> Result<()> {
+    conn.execute("DELETE FROM top5_event WHERE date = ?1", params![date])?;
+    for it in items {
+        let title = it.title.trim();
+        if title.is_empty() {
+            continue;
+        }
+        conn.execute(
+            "INSERT OR REPLACE INTO top5_event (date, slot, title, task_id) VALUES (?1,?2,?3,?4)",
+            params![date, it.slot, title, it.task_id],
+        )?;
+    }
+    Ok(())
+}
+
+/// 到期的 TOP5 自动变成普通任务（每天只会转一次，task_id 非空即已转换）。
+pub fn convert_top5(conn: &Connection, today: &str) -> Result<i64> {
+    let mut stmt = conn.prepare(
+        "SELECT date, slot, title FROM top5_event
+         WHERE task_id IS NULL AND title <> '' AND date <= ?1 ORDER BY date, slot",
+    )?;
+    let rows = stmt
+        .query_map(params![today], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?))
+        })?
+        .collect::<Result<Vec<(String, i64, String)>>>()?;
+
+    let mut made = 0i64;
+    for (date, _slot, title) in rows {
+        let id = uuid::Uuid::new_v4().to_string();
+        let task = Task {
+            id: id.clone(),
+            title,
+            note: String::new(),
+            priority: Priority::High,
+            plan_date: date.clone(),
+            due_at: None,
+            created_at: now_millis(),
+            status: TaskStatus::Active,
+            completed_at: None,
+            archived_at: None,
+            abandoned_at: None,
+            tags: vec!["TOP5".into()],
+            linked_prev_id: None,
+            daily: false,
+            last_done_date: None,
+            plan_end_date: None,
+            sort: 0,
+        };
+        upsert_task(conn, &task)?;
+        conn.execute(
+            "UPDATE top5_event SET task_id = ?1 WHERE date = ?2 AND title = ?3",
+            params![id, date, task.title],
+        )?;
+        made += 1;
+    }
+    Ok(made)
+}
+
+fn row_to_exercise(row: &rusqlite::Row) -> Result<Exercise> {
+    Ok(Exercise {
+        id: row.get(0)?,
+        name: row.get(1)?,
+        reps: row.get(2)?,
+        sets: row.get(3)?,
+        rest_sec: row.get(4)?,
+        work_sec: row.get(5)?,
+        every_other_day: row.get(6)?,
+        sort: row.get(7)?,
+        created_at: row.get(8)?,
+    })
+}
+
+pub fn list_exercises(conn: &Connection) -> Result<Vec<Exercise>> {
+    let mut stmt = conn.prepare(
+        "SELECT id,name,reps,sets,rest_sec,work_sec,every_other_day,sort,created_at FROM exercise ORDER BY sort, created_at",
+    )?;
+    let out = stmt.query_map([], row_to_exercise)?.collect::<Result<Vec<Exercise>>>()?;
+    Ok(out)
+}
+
+pub fn upsert_exercise(conn: &Connection, e: &Exercise) -> Result<()> {
+    conn.execute(
+        "INSERT INTO exercise (id,name,reps,sets,rest_sec,work_sec,every_other_day,sort,created_at)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)
+         ON CONFLICT(id) DO UPDATE SET
+           name=excluded.name, reps=excluded.reps, sets=excluded.sets,
+           rest_sec=excluded.rest_sec, work_sec=excluded.work_sec,
+           every_other_day=excluded.every_other_day, sort=excluded.sort",
+        params![e.id, e.name, e.reps, e.sets, e.rest_sec, e.work_sec, e.every_other_day, e.sort, e.created_at],
+    )?;
+    Ok(())
+}
+
+/// 删除动作定义。历史打卡记录保留（热力图与统计不丢），重新添加同 id 即可恢复。
+pub fn delete_exercise(conn: &Connection, id: &str) -> Result<()> {
+    conn.execute("DELETE FROM exercise WHERE id = ?1", params![id])?;
+    Ok(())
+}
+
+pub fn log_workout(conn: &Connection, id: &str, exercise_id: &str, date: &str, reps: i64, at: i64) -> Result<()> {
+    conn.execute(
+        "INSERT OR REPLACE INTO workout_log (id, exercise_id, date, reps, at) VALUES (?1,?2,?3,?4,?5)",
+        params![id, exercise_id, date, reps, at],
+    )?;
+    Ok(())
+}
+
+/// 撤销一组：按 id 精确删除，避免误删别的记录。
+pub fn delete_workout_log(conn: &Connection, id: &str) -> Result<()> {
+    conn.execute("DELETE FROM workout_log WHERE id = ?1", params![id])?;
+    Ok(())
+}
+
+/// 记一天"休息也算训练"（同一动作同一天只记一次）。
+pub fn log_workout_rest(conn: &Connection, date: &str, exercise_id: &str, at: i64) -> Result<()> {
+    conn.execute(
+        "INSERT OR IGNORE INTO workout_rest (date, exercise_id, at) VALUES (?1,?2,?3)",
+        params![date, exercise_id, at],
+    )?;
+    Ok(())
+}
+
+pub fn workout_days(conn: &Connection, year: i32) -> Result<Vec<DayActivity>> {
+    let like = format!("{}-%", year);
+    // 打卡记录按组数算；休息日算 1 天活跃（不计组数）
+    let mut stmt = conn.prepare(
+        "SELECT d, SUM(c) FROM (
+            SELECT date AS d, COUNT(*) AS c FROM workout_log WHERE date LIKE ?1 GROUP BY date
+            UNION ALL
+            SELECT date AS d, 1 AS c FROM workout_rest WHERE date LIKE ?1 GROUP BY date
+         ) GROUP BY d ORDER BY d",
+    )?;
+    let rows = stmt.query_map(params![like], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+    })?;
+    let mut out = Vec::new();
+    for row in rows {
+        let (date, count) = row?;
+        out.push(DayActivity {
+            date,
+            count,
+            level: level_for_count(count),
+        });
+    }
+    Ok(out)
+}
+
+/// 某天的打卡明细（用于每动作今日进度与精确撤销）。
+pub fn workout_logs_on(conn: &Connection, date: &str) -> Result<Vec<WorkoutEntry>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, exercise_id, reps, at FROM workout_log WHERE date = ?1 ORDER BY at",
+    )?;
+    let out = stmt
+        .query_map(params![date], |r| {
+            Ok(WorkoutEntry {
+                id: r.get(0)?,
+                exercise_id: r.get(1)?,
+                reps: r.get(2)?,
+                at: r.get(3)?,
+            })
+        })?
+        .collect::<Result<Vec<WorkoutEntry>>>()?;
+    Ok(out)
+}
+
+pub fn workout_summary(conn: &Connection, today: &str) -> Result<WorkoutSummary> {    let total_sets: i64 = conn.query_row("SELECT COUNT(*) FROM workout_log", [], |r| r.get(0))?;
+    let total_reps: i64 =
+        conn.query_row("SELECT COALESCE(SUM(reps),0) FROM workout_log", [], |r| r.get(0))?;
+    let total_days: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM (SELECT date FROM workout_log UNION SELECT date FROM workout_rest)",
+        [],
+        |r| r.get(0),
+    )?;
+    let first_date = conn.query_row(
+        "SELECT MIN(d) FROM (SELECT date AS d FROM workout_log UNION SELECT date AS d FROM workout_rest)",
+        [],
+        |r| r.get::<_, Option<String>>(0),
+    )?;
+    let today_sets: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM workout_log WHERE date = ?1",
+        params![today],
+        |r| r.get(0),
+    )?;
+    Ok(WorkoutSummary { total_sets, total_reps, total_days, first_date, today_sets })
+}
+
+/// 记录一次练习（累加到当天）。
+pub fn log_practice(conn: &Connection, date: &str, seconds: i64) -> Result<()> {
+    if seconds <= 0 {
+        return Ok(());
+    }
+    conn.execute(
+        "INSERT INTO practice (date, seconds, sessions) VALUES (?1, ?2, 1)
+         ON CONFLICT(date) DO UPDATE SET seconds = seconds + ?2, sessions = sessions + 1",
+        params![date, seconds],
+    )?;
+    Ok(())
+}
+
+/// 陪伴起始日（最早一次练习的日期）；没有记录返回 None。
+pub fn practice_first_date(conn: &Connection) -> Result<Option<String>> {
+    conn.query_row("SELECT MIN(date) FROM practice", [], |r| r.get::<_, Option<String>>(0))
+}
+
+pub fn practice_summary(conn: &Connection) -> Result<PracticeSummary> {
+    let total_days: i64 = conn.query_row("SELECT COUNT(*) FROM practice", [], |r| r.get(0))?;
+    let total_seconds: i64 =
+        conn.query_row("SELECT COALESCE(SUM(seconds),0) FROM practice", [], |r| r.get(0))?;
+    let first_date = practice_first_date(conn)?;
+    Ok(PracticeSummary {
+        total_days,
+        total_seconds,
+        first_date,
+    })
+}
+
+/// 练习热力图：按天返回 level（按练习分钟数分档）。
+pub fn practice_days(conn: &Connection, year: i32) -> Result<Vec<DayActivity>> {
+    let mut stmt = conn.prepare(
+        "SELECT date, seconds FROM practice WHERE date LIKE ?1 ORDER BY date",
+    )?;
+    let like = format!("{}-%", year);
+    let rows = stmt.query_map(params![like], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+    })?;
+    let mut out = Vec::new();
+    for row in rows {
+        let (date, seconds) = row?;
+        // 分钟向上取整：17 秒也要显示成 1 分钟，否则短练习在 UI 上永远是 0
+        let minutes = if seconds > 0 { (seconds + 59) / 60 } else { 0 };
+        let level = match minutes {
+            0 => 0,
+            1..=5 => 1,
+            6..=15 => 2,
+            16..=30 => 3,
+            31..=60 => 4,
+            _ => 5,
+        };
+        out.push(DayActivity { date, count: minutes, level });
+    }
+    Ok(out)
+}
+
+/// 每日任务：把 plan_date 推到今天，使其出现在「今日待办」；只改 plan_date，保留历史与 CheckIn。
+pub fn roll_daily_forward(conn: &Connection, today: &str) -> Result<()> {
+    conn.execute(
+        "UPDATE task SET plan_date = ?1 WHERE daily = 1 AND status = 0 AND plan_date < ?1",
+        params![today],
+    )?;
+    Ok(())
+}
+
+fn insert_log(
+    conn: &Connection,
+    task_id: &str,
+    action: LogAction,
+    at: i64,
+    from_date: Option<String>,
+    to_date: Option<String>,
+) -> Result<()> {
+    conn.execute(
+        "INSERT INTO task_log (id, task_id, action, at, from_date, to_date) VALUES (?1,?2,?3,?4,?5,?6)",
+        params![
+            uuid::Uuid::new_v4().to_string(),
+            task_id,
+            action.to_i32(),
+            at,
+            from_date,
+            to_date
+        ],
+    )?;
+    Ok(())
+}
+
+fn row_to_task(row: &rusqlite::Row) -> Result<Task> {
+    let tags_json: Option<String> = row.get(11)?;
+    let tags: Vec<String> = tags_json
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    Ok(Task {
+        id: row.get(0)?,
+        title: row.get(1)?,
+        note: row.get::<_, Option<String>>(2)?.unwrap_or_default(),
+        priority: Priority::from_i32(row.get(3)?),
+        plan_date: row.get(4)?,
+        due_at: row.get(5)?,
+        created_at: row.get(6)?,
+        status: TaskStatus::from_i32(row.get(7)?),
+        completed_at: row.get(8)?,
+        archived_at: row.get(9)?,
+        abandoned_at: row.get(10)?,
+        tags,
+        linked_prev_id: row.get(12)?,
+        daily: row.get::<_, Option<i64>>(13)?.unwrap_or(0) != 0,
+        last_done_date: row.get(14)?,
+        plan_end_date: row.get(15)?,
+        sort: row.get::<_, Option<i64>>(16)?.unwrap_or(0),
+    })
+}
+
+fn get_task(conn: &Connection, id: &str) -> Result<Option<Task>> {
+    conn.query_row("SELECT * FROM task WHERE id = ?1", params![id], row_to_task)
+        .optional()
+}
+
+pub fn query_tasks(conn: &Connection, q: &TaskQuery) -> Result<Page<Task>> {
+    let mut where_clauses: Vec<String> = Vec::new();
+    let mut values: Vec<Value> = Vec::new();
+
+    if let Some(sts) = &q.statuses {
+        if !sts.is_empty() {
+            let ph = vec!["?"; sts.len()].join(",");
+            where_clauses.push(format!("status IN ({})", ph));
+            for s in sts {
+                values.push(Value::Integer(s.to_i32() as i64));
+            }
+        }
+    }
+    if let Some(eq) = &q.plan_date_eq {
+        where_clauses.push("plan_date = ?".into());
+        values.push(Value::Text(eq.clone()));
+    }
+    if let Some(from) = &q.plan_date_from {
+        where_clauses.push("plan_date >= ?".into());
+        values.push(Value::Text(from.clone()));
+    }
+    if let Some(to) = &q.plan_date_to {
+        where_clauses.push("plan_date <= ?".into());
+        values.push(Value::Text(to.clone()));
+    }
+    if let Some(kw) = &q.keyword {
+        if !kw.is_empty() {
+            where_clauses.push("(title LIKE ? OR note LIKE ?)".into());
+            let like = format!("%{}%", kw);
+            values.push(Value::Text(like.clone()));
+            values.push(Value::Text(like));
+        }
+    }
+    // 日期区间：计划日落在 [rangeFrom, rangeTo]（任一端可空）。
+    // 单日选择由 Kotlin 传 rangeFrom == rangeTo，避免两条查询路径口径不一致。
+    if let Some(from) = &q.range_from {
+        where_clauses.push("plan_date >= ?".into());
+        values.push(Value::Text(from.clone()));
+    }
+    if let Some(to) = &q.range_to {
+        where_clauses.push("plan_date <= ?".into());
+        values.push(Value::Text(to.clone()));
+    }
+    if let Some(d) = q.daily_only {
+        where_clauses.push("daily = ?".into());
+        values.push(Value::Integer(if d { 1 } else { 0 }));
+    }
+
+    let where_sql = if where_clauses.is_empty() {
+        String::new()
+    } else {
+        format!(" WHERE {}", where_clauses.join(" AND "))
+    };
+
+    let total: i64 = conn.query_row(
+        &format!("SELECT COUNT(*) FROM task{}", where_sql),
+        params_from_iter(values.clone()),
+        |r| r.get(0),
+    )?;
+
+    let limit = q.limit.unwrap_or(200).clamp(1, 1000);
+    let offset = q.offset.unwrap_or(0).max(0);
+
+    let mut data_values = values.clone();
+    data_values.push(Value::Integer(limit));
+    data_values.push(Value::Integer(offset));
+
+    let sql = format!(
+        "SELECT * FROM task{} ORDER BY plan_date DESC, created_at DESC LIMIT ? OFFSET ?",
+        where_sql
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let items = stmt
+        .query_map(params_from_iter(data_values), row_to_task)?
+        .collect::<Result<Vec<Task>>>()?;
+
+    let has_more = offset + (items.len() as i64) < total;
+    Ok(Page {
+        items,
+        total,
+        has_more,
+    })
+}
+
+pub fn upsert_task(conn: &Connection, t: &Task) -> Result<()> {
+    let tags = serde_json::to_string(&t.tags).unwrap_or_else(|_| "[]".into());
+    let existed: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM task WHERE id = ?1)",
+        params![t.id],
+        |r| r.get(0),
+    )?;
+    conn.execute(
+        "INSERT INTO task (id,title,note,priority,plan_date,due_at,created_at,status,completed_at,archived_at,abandoned_at,tags,linked_prev_id,daily,last_done_date,plan_end_date,sort)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)
+         ON CONFLICT(id) DO UPDATE SET
+           title=excluded.title, note=excluded.note, priority=excluded.priority,
+           plan_date=excluded.plan_date, due_at=excluded.due_at, status=excluded.status,
+           completed_at=excluded.completed_at, archived_at=excluded.archived_at,
+           abandoned_at=excluded.abandoned_at, tags=excluded.tags, linked_prev_id=excluded.linked_prev_id,
+           daily=excluded.daily, last_done_date=excluded.last_done_date, plan_end_date=excluded.plan_end_date,
+           sort=excluded.sort",
+        params![
+            t.id, t.title, t.note, t.priority.to_i32(), t.plan_date, t.due_at, t.created_at,
+            t.status.to_i32(), t.completed_at, t.archived_at, t.abandoned_at, tags, t.linked_prev_id,
+            if t.daily { 1 } else { 0 }, t.last_done_date, t.plan_end_date, t.sort
+        ],
+    )?;
+    if !existed {
+        insert_log(conn, &t.id, LogAction::Create, now_millis(), None, Some(t.plan_date.clone()))?;
+    }
+    Ok(())
+}
+
+/// 打卡。每日必做任务不打成终态（否则明天就消失了），只记 last_done_date 并保持 ACTIVE。
+pub fn complete_task(conn: &Connection, id: &str, at: i64) -> Result<()> {
+    let task = match get_task(conn, id)? {
+        Some(t) => t,
+        None => return Ok(()),
+    };
+    let date = local_date_from_millis(at);
+
+    if task.daily {
+        // 只记完成日，不改 plan_date：今天是否算完成由 last_done_date 判定，
+        // 而 plan_date 只由 roll_daily_forward 推进，测试与真实时序才一致。
+        conn.execute(
+            "UPDATE task SET last_done_date = ?1 WHERE id = ?2",
+            params![date, id],
+        )?;
+        // 每日任务：为「当天」留一条永久已完成快照，次日仍在「已完成」里看得到当天记录，
+        // 而不是直接消失。用 linked_prev_id 指回原始每日任务，撤回时按 (linked_prev_id, 日期) 清掉。
+        let has_snapshot: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM task WHERE linked_prev_id = ?1 AND plan_date = ?2 AND status = ?3)",
+            params![id, date, TaskStatus::Completed.to_i32()],
+            |r| r.get(0),
+        )?;
+        if !has_snapshot {
+            let snap = Task {
+                id: uuid::Uuid::new_v4().to_string(),
+                title: task.title.clone(),
+                note: task.note.clone(),
+                priority: task.priority,
+                plan_date: date.clone(),
+                due_at: None,
+                created_at: at,
+                status: TaskStatus::Completed,
+                completed_at: Some(at),
+                archived_at: None,
+                abandoned_at: None,
+                tags: task.tags.clone(),
+                linked_prev_id: Some(id.to_string()),
+                daily: true,
+                last_done_date: Some(date.clone()),
+                plan_end_date: None,
+                sort: task.sort,
+            };
+            upsert_task(conn, &snap)?;
+        }
+    } else {
+        conn.execute(
+            "UPDATE task SET status = ?1, completed_at = ?2 WHERE id = ?3",
+            params![TaskStatus::Completed.to_i32(), at, id],
+        )?;
+    }
+
+    let dup: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM checkin WHERE task_id = ?1 AND date = ?2)",
+        params![id, date],
+        |r| r.get(0),
+    )?;
+    if !dup {
+        conn.execute(
+            "INSERT INTO checkin (id, task_id, date, at) VALUES (?1,?2,?3,?4)",
+            params![uuid::Uuid::new_v4().to_string(), id, date, at],
+        )?;
+    }
+    insert_log(conn, id, LogAction::Complete, at, None, Some(date))?;
+    Ok(())
+}
+
+/// 误触撤销：把任务改回未完成，并删除该日 CheckIn。
+pub fn uncomplete_task(conn: &Connection, id: &str, at: i64) -> Result<()> {
+    let task = match get_task(conn, id)? {
+        Some(t) => t,
+        None => return Ok(()),
+    };
+    let date = local_date_from_millis(at);
+    // 这是「每日任务已完成快照」行：撤回应作用到原始每日任务的当天记录。
+    if task.daily && task.linked_prev_id.is_some() {
+        let orig = task.linked_prev_id.clone().unwrap();
+        let d = task.plan_date.clone();
+        conn.execute("DELETE FROM task WHERE id = ?1", params![id])?;
+        conn.execute(
+            "DELETE FROM checkin WHERE task_id = ?1 AND date = ?2",
+            params![orig, d],
+        )?;
+        conn.execute(
+            "UPDATE task SET last_done_date = NULL WHERE id = ?1 AND last_done_date = ?2",
+            params![orig, d],
+        )?;
+        insert_log(conn, &orig, LogAction::Restore, at, None, Some(d))?;
+        return Ok(());
+    }
+    if task.daily {
+        // 只有当"最近完成日"就是今天时才清空，避免抹掉更早的记录
+        conn.execute(
+            "UPDATE task SET last_done_date = NULL WHERE id = ?1 AND last_done_date = ?2",
+            params![id, date],
+        )?;
+        // 同时清掉当天那条已完成快照，保持「已完成」与打卡记录一致
+        conn.execute(
+            "DELETE FROM task WHERE linked_prev_id = ?1 AND plan_date = ?2 AND status = ?3",
+            params![id, date, TaskStatus::Completed.to_i32()],
+        )?;
+    } else {
+        conn.execute(
+            "UPDATE task SET status = ?1, completed_at = NULL WHERE id = ?2",
+            params![TaskStatus::Active.to_i32(), id],
+        )?;
+    }
+    conn.execute(
+        "DELETE FROM checkin WHERE task_id = ?1 AND date = ?2",
+        params![id, date],
+    )?;
+    insert_log(conn, id, LogAction::Restore, at, None, Some(date))?;
+    Ok(())
+}
+
+pub fn postpone_task(conn: &Connection, id: &str, to_date: &str) -> Result<()> {
+    let old: Option<String> = conn
+        .query_row("SELECT plan_date FROM task WHERE id = ?1", params![id], |r| r.get(0))
+        .optional()?;
+    let old = match old {
+        Some(o) => o,
+        None => return Ok(()),
+    };
+    conn.execute(
+        "UPDATE task SET plan_date = ?1 WHERE id = ?2",
+        params![to_date, id],
+    )?;
+    insert_log(conn, id, LogAction::Postpone, now_millis(), Some(old), Some(to_date.to_string()))?;
+    Ok(())
+}
+
+pub fn abandon_task(conn: &Connection, id: &str, at: i64) -> Result<()> {
+    conn.execute(
+        "UPDATE task SET status = ?1, abandoned_at = ?2 WHERE id = ?3",
+        params![TaskStatus::Abandoned.to_i32(), at, id],
+    )?;
+    insert_log(conn, id, LogAction::Abandon, at, None, None)?;
+    Ok(())
+}
+
+pub fn restore_task(conn: &Connection, id: &str) -> Result<()> {
+    conn.execute(
+        "UPDATE task SET status = ?1, abandoned_at = NULL WHERE id = ?2",
+        params![TaskStatus::Active.to_i32(), id],
+    )?;
+    insert_log(conn, id, LogAction::Restore, now_millis(), None, None)?;
+    Ok(())
+}
+
+pub fn archive_task(conn: &Connection, id: &str, at: i64) -> Result<()> {
+    conn.execute(
+        "UPDATE task SET status = ?1, archived_at = ?2 WHERE id = ?3",
+        params![TaskStatus::Archived.to_i32(), at, id],
+    )?;
+    insert_log(conn, id, LogAction::Archive, at, None, None)?;
+    Ok(())
+}
+
+pub fn unarchive_task(conn: &Connection, id: &str) -> Result<()> {
+    conn.execute(
+        "UPDATE task SET status = ?1, archived_at = NULL WHERE id = ?2",
+        params![TaskStatus::Active.to_i32(), id],
+    )?;
+    insert_log(conn, id, LogAction::Unarchive, now_millis(), None, None)?;
+    Ok(())
+}
+
+/// 硬删 + 级联删 checkin / task_log（01 §3/§8）；仅打卡页调用。
+pub fn delete_task(conn: &Connection, id: &str) -> Result<()> {
+    conn.execute("DELETE FROM checkin WHERE task_id = ?1", params![id])?;
+    conn.execute("DELETE FROM task_log WHERE task_id = ?1", params![id])?;
+    conn.execute("DELETE FROM task WHERE id = ?1", params![id])?;
+    Ok(())
+}
+
+/// 清空业务表（保留 schema 与设置）。用于「清空数据」，事务内执行。
+pub fn clear_all(conn: &Connection) -> Result<()> {
+    conn.execute_batch(
+        "BEGIN;
+         DELETE FROM checkin;
+         DELETE FROM task_log;
+         DELETE FROM task;
+         DELETE FROM practice;
+         DELETE FROM workout_log;
+         COMMIT;",
+    )?;
+    Ok(())
+}

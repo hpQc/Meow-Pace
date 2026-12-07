@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- allowBackup: 参与系统云备份（含 DB 与 DataStore）。见老文档 6.7。cache 不参与备份，无需 exclude。 -->
+<full-backup-content>
+    <include domain="file" path="app.db" />
+    <include domain="file" path="datastore/" />
+</full-backup-content>

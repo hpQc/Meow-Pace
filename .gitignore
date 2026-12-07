@@ -1,0 +1,32 @@
+*.iml
+.gradle/
+local.properties
+.idea/
+.DS_Store
+build/
+captures/
+.externalNativeBuild/
+.cxx/
+/app/src/main/jniLibs/**
+!/app/src/main/jniLibs/.gitkeep
+/rust/target/
+/keystore/
+/keystore.properties
+
+# 日志与本地产物
+*.log
+/backup/
+/_verify/
+/_archive/
+
+# 密钥 / 证书 / 环境变量（详见 SECURITY.md，禁止上传）
+*.jks
+*.keystore
+*.p12
+*.pem
+*.key
+.env
+.env.*
+secrets/
+secrets.*
+google-services.json

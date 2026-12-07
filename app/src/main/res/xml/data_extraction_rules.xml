@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12+ 备份规则：允许 DB 与设置参与云备份/换机迁移。cache 不参与备份。 -->
+<data-extraction-rules>
+    <cloud-backup>
+        <include domain="file" path="app.db" />
+        <include domain="file" path="datastore/" />
+    </cloud-backup>
+    <device-transfer>
+        <include domain="file" path="app.db" />
+        <include domain="file" path="datastore/" />
+    </device-transfer>
+</data-extraction-rules>

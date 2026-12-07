@@ -1,0 +1,2 @@
+# Rust .so for arm64-v8a is produced by scripts/build-rust.ps1 (cargo-ndk) and copied here.
+# Keeping this file so the directory exists before the first native build.
