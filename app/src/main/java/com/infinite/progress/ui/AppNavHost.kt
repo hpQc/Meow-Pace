@@ -5,10 +5,13 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.os.Build
 import android.window.BackEvent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -104,10 +107,8 @@ fun AppNavHost(nav: NavHostController) {
     var pendingPop by remember { mutableStateOf(false) }
     var pendingCancel by remember { mutableStateOf(false) }
 
-    // 从主 Tab 进入二级页时，底栏不要"先一步"消失：保持到新页面完全盖住它（等转场结束）再收起。
-    var holdBar by remember { mutableStateOf(false) }
+    // 最近所在的主 Tab：进入二级页、底栏做收缩退场的那一小段里，用它保持正确的选中项。
     var lastMainTab by remember { mutableStateOf(NavItem.HOME) }
-    var prevWasTab by remember { mutableStateOf(tabRoute != null) }
 
     // 双击「当前选中 Tab」→ 通知当前页平滑回顶。两次点击间隔 ≤350ms 才算双击。
     var lastReselectItem by remember { mutableStateOf<NavItem?>(null) }
@@ -202,23 +203,13 @@ fun AppNavHost(nav: NavHostController) {
     LaunchedEffect(tabRoute) {
         if (tabRoute != null) lastMainTab = tabRoute
     }
-    // 主 Tab → 二级页：转场期间先保持底栏，等新页面画出来（~260ms，略大于页面淡入 180ms）再收起
-    LaunchedEffect(route) {
-        val wasTab = prevWasTab
-        prevWasTab = (tabRoute != null)
-        if (tabRoute == null && wasTab) {
-            holdBar = true
-            delay(260)
-            holdBar = false
-        } else {
-            holdBar = false
-        }
-    }
 
     val a1 = if (pbActive) -widthPx * (1f - pbProgress) else 0f
     val a2 = if (pbActive) widthPx * pbProgress else 0f
     val onMainTab = tabRoute != null
-    val barVisible = onMainTab || pbActive || holdBar
+    // 底栏显示：主 Tab / 预测返回时显示。进二级页时由下面的 AnimatedVisibility 做"高度收缩退场"——
+    // 和页面淡入同步地矮下去让开，不整块盖住二级页，也不是"啪"一下先消失；不靠固定时间。
+    val barVisible = onMainTab || pbActive
     val barSelected = navItemOf(pbRoute) ?: tabRoute ?: lastMainTab
     val barHeightDp = with(LocalDensity.current) { barHeightPx.toDp() }
     val a2BottomPad = if (onMainTab) barHeightDp else 0.dp
@@ -242,13 +233,18 @@ fun AppNavHost(nav: NavHostController) {
                     }
                 }
             }
-            // 全局唯一底栏：浮层，不占布局
-            if (barVisible) {
+            // 全局唯一底栏：浮层，不占布局。
+            // 进二级页时用"高度收缩"退场（页面淡入的同时矮下去让开），不是瞬间消失、也不拖住盖页面。
+            AnimatedVisibility(
+                visible = barVisible,
+                enter = expandVertically(animationSpec = tween(if (motion) 170 else 0)),
+                exit = shrinkVertically(animationSpec = tween(if (motion) 170 else 0)),
+                modifier = Modifier.align(Alignment.BottomCenter),
+            ) {
                 Box(
                     Modifier
-                        .align(Alignment.BottomCenter)
                         .graphicsLayer { translationX = if (pbActive) a1 else 0f }
-                        .onSizeChanged { barHeightPx = it.height.toFloat() },
+                        .onSizeChanged { if (it.height > barHeightPx) barHeightPx = it.height.toFloat() },
                 ) {
                     FloatingCapsuleBar(
                         selected = barSelected,
