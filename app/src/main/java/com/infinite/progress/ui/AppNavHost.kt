@@ -32,6 +32,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -48,6 +49,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -113,6 +115,8 @@ fun AppNavHost(nav: NavHostController) {
 
     // 最近所在的主 Tab：进入二级页、底栏做收缩退场的那一小段里，用它保持正确的选中项。
     var lastMainTab by remember { mutableStateOf(NavItem.HOME) }
+    // 上一帧底栏是否可见：用来判断"是不是从主 Tab 进入二级页"。
+    var wasBarVisible by remember { mutableStateOf(true) }
 
     // 双击「当前选中 Tab」→ 通知当前页平滑回顶。两次点击间隔 ≤350ms 才算双击。
     var lastReselectItem by remember { mutableStateOf<NavItem?>(null) }
@@ -211,8 +215,29 @@ fun AppNavHost(nav: NavHostController) {
     val a1 = if (pbActive) -widthPx * (1f - pbProgress) else 0f
     val a2 = if (pbActive) widthPx * pbProgress else 0f
     val onMainTab = tabRoute != null
-    // 底栏显示：主 Tab / 预测返回时显示。进二级页时由下面的 AnimatedVisibility 做"高度收缩退场"——
-    // 和页面淡入同步地矮下去让开，不整块盖住二级页，也不是"啪"一下先消失；不靠固定时间。
+    // 目标页生命周期：RESUMED = 滑入动画结束、二级页已完全显示（不是按时间猜）。
+    val entry = backStack
+    var entryResumed by remember(entry) {
+        mutableStateOf(entry?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.RESUMED) ?: true)
+    }
+    DisposableEffect(entry) {
+        val e = entry
+        if (e == null) {
+            entryResumed = true
+            onDispose { }
+        } else {
+            val obs = androidx.lifecycle.LifecycleEventObserver { _, _ ->
+                entryResumed = e.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+            }
+            e.lifecycle.addObserver(obs)
+            entryResumed = e.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+            onDispose { e.lifecycle.removeObserver(obs) }
+        }
+    }
+    // 主 Tab 底栏：进入二级页时先保持满高，等二级页滑入动画结束（RESUMED）后，再高度收缩下去。
+    val barFullVisible = onMainTab || (tabRoute == null && !entryResumed && wasBarVisible)
+    SideEffect { wasBarVisible = barFullVisible }
+    // 宽屏 NavigationRail 仍按主 Tab / 预测返回决定是否显示
     val barVisible = onMainTab || pbActive
     val barSelected = navItemOf(pbRoute) ?: tabRoute ?: lastMainTab
     val barHeightDp = with(LocalDensity.current) { barHeightPx.toDp() }
@@ -243,10 +268,10 @@ fun AppNavHost(nav: NavHostController) {
                     }
                 }
             }
-            // 全局唯一底栏（主 Tab 层）：进二级页时用"高度收缩"退场。
-            // 收缩时长要 >= 二级页滑入(240ms)，让底栏在页面盖好之后才缩完，避免先缩没露出底部。
+            // 全局唯一底栏（主 Tab 层）：进入二级页时先保持满高，等二级页滑入结束(entryResumed)后
+            // 再高度收缩下去（收缩 260ms 在页面到位之后播放，不会先缩没露出底部）。
             AnimatedVisibility(
-                visible = onMainTab,
+                visible = barFullVisible,
                 enter = expandVertically(animationSpec = tween(if (motion) 240 else 0)),
                 exit = shrinkVertically(animationSpec = tween(if (motion) 260 else 0)),
                 modifier = Modifier.align(Alignment.BottomCenter),
