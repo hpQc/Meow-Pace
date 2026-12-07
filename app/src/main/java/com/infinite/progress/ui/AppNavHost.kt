@@ -9,7 +9,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -48,6 +47,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
@@ -241,13 +241,6 @@ fun AppNavHost(nav: NavHostController) {
     val barVisible = onMainTab || pbActive
     val barSelected = navItemOf(pbRoute) ?: tabRoute ?: lastMainTab
     val barHeightDp = with(LocalDensity.current) { barHeightPx.toDp() }
-    // 主内容底部留白：主 Tab 需要（底栏浮在上面）；进二级页时平滑收缩到 0，
-    // 避免底部那块背景"白块"在切换瞬间跳一下/提前消失。预测返回时用 0 时长，不干扰其瞬时切换。
-    val a2BottomPad by animateDpAsState(
-        targetValue = if (onMainTab) barHeightDp else 0.dp,
-        animationSpec = tween(if (motion && !pbActive) 240 else 0),
-        label = "a2BottomPad",
-    )
 
     if (LocalWindowWidthClass.current == WidthClass.Compact) {
         Box(Modifier.fillMaxSize()) {
@@ -288,11 +281,11 @@ fun AppNavHost(nav: NavHostController) {
                     )
                 }
             }
-            // 内容在上层：二级页铺满整屏，把底栏盖住；主 Tab 用底部留白露出底栏。
+            // 内容在上层：二级页铺满整屏，把底栏盖住；主 Tab 由各自内容底部留白露出底栏。
             Box(Modifier.fillMaxSize().statusBarsPadding().onSizeChanged { widthPx = it.width.toFloat() }) {
                 // A2：当前页（先画，垫底）
-                Box(Modifier.fillMaxSize().graphicsLayer { translationX = a2 }.padding(bottom = a2BottomPad)) {
-                    AppNavGraph(nav, motion, instantPop = pbActive)
+                Box(Modifier.fillMaxSize().graphicsLayer { translationX = a2 }) {
+                    AppNavGraph(nav, motion, instantPop = pbActive, barHeight = barHeightDp)
                 }
                 // A1：上一级主 Tab（后画、盖在上层；提交后靠它整页遮住下方，直到 NavHost 组合出目标页再撤）
                 val a1Route = pbRoute
@@ -340,7 +333,7 @@ fun AppNavHost(nav: NavHostController) {
                 }
             }
             Box(Modifier.weight(1f).statusBarsPadding().onSizeChanged { widthPx = it.width.toFloat() }) {
-                Box(Modifier.fillMaxSize().graphicsLayer { translationX = a2 }) { AppNavGraph(nav, motion, instantPop = pbActive) }
+                Box(Modifier.fillMaxSize().graphicsLayer { translationX = a2 }) { AppNavGraph(nav, motion, instantPop = pbActive, barHeight = 0.dp) }
                 val a1Route = pbRoute
                 val a1Entry = pbEntry
                 if (pbActive && a1Route != null && a1Entry != null) {
@@ -368,7 +361,7 @@ private fun TabContent(route: String, nav: NavHostController) {
 }
 
 @Composable
-private fun AppNavGraph(nav: NavHostController, motion: Boolean, instantPop: Boolean) {
+private fun AppNavGraph(nav: NavHostController, motion: Boolean, instantPop: Boolean, barHeight: Dp) {
     NavHost(
         navController = nav,
         startDestination = Routes.HOME,
@@ -401,10 +394,21 @@ private fun AppNavGraph(nav: NavHostController, motion: Boolean, instantPop: Boo
             if (instantPop) fadeOut(tween(0)) else if (motion) fadeOut(tween(110)) else fadeOut(tween(0))
         },
     ) {
-        composable(Routes.HOME) { HomeScreen(onOpenTasks = { nav.switchTab(Routes.TASKS) }) }
-        composable(Routes.TASKS) { TasksScreen() }
-        composable(Routes.FEATURE3) { PracticeScreen() }
-        composable(Routes.MORE) { MoreScreen(onOpen = { nav.navigate(it) }) }
+        // 主 Tab 内容底部留出底栏高度（底栏浮在这块留白里）；二级页不加留白、铺满整屏，滑入时直接盖住底栏。
+        composable(Routes.HOME) {
+            Box(Modifier.fillMaxSize().padding(bottom = barHeight)) {
+                HomeScreen(onOpenTasks = { nav.switchTab(Routes.TASKS) })
+            }
+        }
+        composable(Routes.TASKS) {
+            Box(Modifier.fillMaxSize().padding(bottom = barHeight)) { TasksScreen() }
+        }
+        composable(Routes.FEATURE3) {
+            Box(Modifier.fillMaxSize().padding(bottom = barHeight)) { PracticeScreen() }
+        }
+        composable(Routes.MORE) {
+            Box(Modifier.fillMaxSize().padding(bottom = barHeight)) { MoreScreen(onOpen = { nav.navigate(it) }) }
+        }
         composable(Routes.SETTINGS) { SettingsScreen(onBack = { nav.popBackStack() }) }
         composable(Routes.GISCUS) { GiscusScreen(onBack = { nav.popBackStack() }) }
         composable(Routes.ABOUT) { AboutScreen(versionName = BuildConfig.VERSION_NAME, onBack = { nav.popBackStack() }) }
