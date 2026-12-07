@@ -251,25 +251,7 @@ fun AppNavHost(nav: NavHostController) {
 
     if (LocalWindowWidthClass.current == WidthClass.Compact) {
         Box(Modifier.fillMaxSize()) {
-            Box(Modifier.fillMaxSize().statusBarsPadding().onSizeChanged { widthPx = it.width.toFloat() }) {
-                // A2：当前页（先画，垫底）
-                Box(Modifier.fillMaxSize().graphicsLayer { translationX = a2 }.padding(bottom = a2BottomPad)) {
-                    AppNavGraph(nav, motion, instantPop = pbActive)
-                }
-                // A1：上一级主 Tab（后画、盖在上层；提交后靠它整页遮住下方，直到 NavHost 组合出目标页再撤）
-                val a1Route = pbRoute
-                val a1Entry = pbEntry
-                if (pbActive && a1Route != null && a1Entry != null) {
-                    Box(Modifier.fillMaxSize().graphicsLayer { translationX = a1 }.padding(bottom = barHeightDp)) {
-                        CompositionLocalProvider(
-                            LocalViewModelStoreOwner provides a1Entry,
-                            LocalLifecycleOwner provides a1Entry,
-                        ) { TabContent(a1Route, nav) }
-                    }
-                }
-            }
-            // 全局唯一底栏（主 Tab 层）：进入二级页时先保持满高，等二级页滑入结束(entryResumed)后
-            // 再高度收缩下去（收缩 260ms 在页面到位之后播放，不会先缩没露出底部）。
+            // 底栏画在内容「下面」：二级页滑入时会直接盖住它（像正常推入）；主 Tab 靠底部留白露出底栏。
             AnimatedVisibility(
                 visible = barFullVisible,
                 enter = expandVertically(animationSpec = tween(if (motion) 240 else 0)),
@@ -304,6 +286,24 @@ fun AppNavHost(nav: NavHostController) {
                         motionEnabled = motion,
                         onReselect = onReselect,
                     )
+                }
+            }
+            // 内容在上层：二级页铺满整屏，把底栏盖住；主 Tab 用底部留白露出底栏。
+            Box(Modifier.fillMaxSize().statusBarsPadding().onSizeChanged { widthPx = it.width.toFloat() }) {
+                // A2：当前页（先画，垫底）
+                Box(Modifier.fillMaxSize().graphicsLayer { translationX = a2 }.padding(bottom = a2BottomPad)) {
+                    AppNavGraph(nav, motion, instantPop = pbActive)
+                }
+                // A1：上一级主 Tab（后画、盖在上层；提交后靠它整页遮住下方，直到 NavHost 组合出目标页再撤）
+                val a1Route = pbRoute
+                val a1Entry = pbEntry
+                if (pbActive && a1Route != null && a1Entry != null) {
+                    Box(Modifier.fillMaxSize().graphicsLayer { translationX = a1 }.padding(bottom = barHeightDp)) {
+                        CompositionLocalProvider(
+                            LocalViewModelStoreOwner provides a1Entry,
+                            LocalLifecycleOwner provides a1Entry,
+                        ) { TabContent(a1Route, nav) }
+                    }
                 }
             }
         }

@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -19,6 +20,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -31,6 +33,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.infinite.progress.ui.icons.AppIcons
+import kotlinx.coroutines.delay
 
 /** Giscus 留言板（老文档 6.5）：AndroidView 包 WebView 加载 giscus.app/client.html。 */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -38,6 +41,13 @@ import com.infinite.progress.ui.icons.AppIcons
 fun GiscusScreen(onBack: () -> Unit, vm: GiscusViewModel = viewModel()) {
     val cfg by vm.config.collectAsStateWithLifecycle(initialValue = null)
     var error by remember { mutableStateOf(false) }
+    // 延后创建 WebView：先让"二级页滑入"转场把动画播完，再初始化 WebView。
+    // WebView 首次冷启动会卡主线程几百毫秒，如果一进页面就建，转场会被吞掉（看着像瞬间打开）。
+    var webReady by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(280)
+        webReady = true
+    }
     // giscus 自己的主题：跟随 App 实际明暗（surface 亮度判断，四主题都准），
     // 否则白主题里嵌一块黑留言板会很刺眼。
     val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
@@ -64,7 +74,17 @@ fun GiscusScreen(onBack: () -> Unit, vm: GiscusViewModel = viewModel()) {
                 cfg == null -> Unit
                 cfg?.isConfigured() != true -> NotConfigured()
                 else -> {
-                    if (error) {                        Column(
+                    if (!webReady) {
+                        Column(
+                            Modifier.fillMaxSize().padding(24.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            CircularProgressIndicator()
+                            Text("留言板加载中…", style = MaterialTheme.typography.bodyMedium)
+                        }
+                    } else if (error) {
+                        Column(
                             Modifier.fillMaxSize().padding(24.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
                             horizontalAlignment = Alignment.CenterHorizontally,
