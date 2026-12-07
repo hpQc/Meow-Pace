@@ -109,7 +109,11 @@ fun AppNavHost(nav: NavHostController) {
     var pbRoute by remember { mutableStateOf<String?>(null) }
     var pbEntry by remember { mutableStateOf<NavBackStackEntry?>(null) }
     var widthPx by remember { mutableFloatStateOf(0f) }
-    var barHeightPx by remember { mutableFloatStateOf(0f) }
+    // 预置一个近似底栏高度（约 100dp），避免首帧测量到 0 时主内容不留白、把底栏整个盖住；
+    // 底栏真实高度测量出来后（onSizeChanged）会覆盖它。
+    var barHeightPx by remember {
+        mutableFloatStateOf(with(LocalDensity.current) { 100.dp.toPx() })
+    }
     var pendingPop by remember { mutableStateOf(false) }
     var pendingCancel by remember { mutableStateOf(false) }
 
@@ -252,7 +256,7 @@ fun AppNavHost(nav: NavHostController) {
                 modifier = Modifier.align(Alignment.BottomCenter),
             ) {
                 Box(
-                    Modifier.onSizeChanged { if (it.height > barHeightPx) barHeightPx = it.height.toFloat() },
+                    Modifier.onSizeChanged { if (it.height > 0) barHeightPx = it.height.toFloat() },
                 ) {
                     FloatingCapsuleBar(
                         selected = barSelected,
@@ -270,7 +274,7 @@ fun AppNavHost(nav: NavHostController) {
                     Modifier
                         .align(Alignment.BottomCenter)
                         .graphicsLayer { translationX = a1 }
-                        .onSizeChanged { if (it.height > barHeightPx) barHeightPx = it.height.toFloat() },
+                        .onSizeChanged { if (it.height > 0) barHeightPx = it.height.toFloat() },
                 ) {
                     FloatingCapsuleBar(
                         selected = lastMainTab,
