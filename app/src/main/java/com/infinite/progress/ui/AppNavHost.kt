@@ -233,21 +233,36 @@ fun AppNavHost(nav: NavHostController) {
                     }
                 }
             }
-            // 全局唯一底栏：浮层，不占布局。
-            // 进二级页时用"高度收缩"退场（页面淡入的同时矮下去让开），不是瞬间消失、也不拖住盖页面。
+            // 全局唯一底栏（主 Tab 层）：进二级页时用"高度收缩"退场（页面淡入同时矮下去让开）。
             AnimatedVisibility(
-                visible = barVisible,
+                visible = onMainTab,
                 enter = expandVertically(animationSpec = tween(if (motion) 170 else 0)),
                 exit = shrinkVertically(animationSpec = tween(if (motion) 170 else 0)),
                 modifier = Modifier.align(Alignment.BottomCenter),
             ) {
                 Box(
-                    Modifier
-                        .graphicsLayer { translationX = if (pbActive) a1 else 0f }
-                        .onSizeChanged { if (it.height > barHeightPx) barHeightPx = it.height.toFloat() },
+                    Modifier.onSizeChanged { if (it.height > barHeightPx) barHeightPx = it.height.toFloat() },
                 ) {
                     FloatingCapsuleBar(
                         selected = barSelected,
+                        onSelect = { nav.switchTab(it.route) },
+                        onAdd = { nav.navigate(Routes.GISCUS) },
+                        motionEnabled = motion,
+                        onReselect = onReselect,
+                    )
+                }
+            }
+            // 预测返回的镜像底栏（二级页返回主 Tab 的手势预览）：瞬时渲染、只按进度水平滑动，
+            // 不做高度动画——这样"往回滑一半又取消"时不会出现底栏闪一下再消失。
+            if (pbActive) {
+                Box(
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .graphicsLayer { translationX = a1 }
+                        .onSizeChanged { if (it.height > barHeightPx) barHeightPx = it.height.toFloat() },
+                ) {
+                    FloatingCapsuleBar(
+                        selected = lastMainTab,
                         onSelect = { nav.switchTab(it.route) },
                         onAdd = { nav.navigate(Routes.GISCUS) },
                         motionEnabled = motion,
