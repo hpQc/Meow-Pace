@@ -243,11 +243,12 @@ fun AppNavHost(nav: NavHostController) {
                     }
                 }
             }
-            // 全局唯一底栏（主 Tab 层）：进二级页时用"高度收缩"退场（页面淡入同时矮下去让开）。
+            // 全局唯一底栏（主 Tab 层）：进二级页时用"高度收缩"退场。
+            // 收缩时长要 >= 二级页滑入(240ms)，让底栏在页面盖好之后才缩完，避免先缩没露出底部。
             AnimatedVisibility(
                 visible = onMainTab,
-                enter = expandVertically(animationSpec = tween(if (motion) 170 else 0)),
-                exit = shrinkVertically(animationSpec = tween(if (motion) 170 else 0)),
+                enter = expandVertically(animationSpec = tween(if (motion) 240 else 0)),
+                exit = shrinkVertically(animationSpec = tween(if (motion) 260 else 0)),
                 modifier = Modifier.align(Alignment.BottomCenter),
             ) {
                 Box(
