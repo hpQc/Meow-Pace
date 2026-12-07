@@ -72,15 +72,24 @@ class TodayWidgetProvider : AppWidgetProvider() {
                 if (planned > 0) "今天已完成 ${overview.todayCompleted} / $planned 项" else "今天还没有任务喵",
             )
             val taskIds = intArrayOf(R.id.widget_task1, R.id.widget_task2, R.id.widget_task3)
-            taskIds.forEachIndexed { i, id ->
-                val title = nextTitles.getOrNull(i)
-                if (title != null) {
-                    views.setTextViewText(id, "· $title")
-                    views.setViewVisibility(id, android.view.View.VISIBLE)
-                } else {
-                    views.setViewVisibility(id, android.view.View.GONE)
+            if (nextTitles.isEmpty()) {
+                // 没有今日任务时给一句提示，避免 2×2 里空一块
+                views.setTextViewText(R.id.widget_task1, "点开加一件今天的任务喵")
+                views.setViewVisibility(R.id.widget_task1, android.view.View.VISIBLE)
+                views.setViewVisibility(R.id.widget_task2, android.view.View.GONE)
+                views.setViewVisibility(R.id.widget_task3, android.view.View.GONE)
+            } else {
+                taskIds.forEachIndexed { i, taskId ->
+                    val title = nextTitles.getOrNull(i)
+                    if (title != null) {
+                        views.setTextViewText(taskId, "· $title")
+                        views.setViewVisibility(taskId, android.view.View.VISIBLE)
+                    } else {
+                        views.setViewVisibility(taskId, android.view.View.GONE)
+                    }
                 }
             }
+            views.setOnClickPendingIntent(R.id.widget_root, openApp(context))
             views.setOnClickPendingIntent(R.id.widget_title, openApp(context))
             views.setOnClickPendingIntent(R.id.widget_task1, openApp(context))
             manager.updateAppWidget(id, views)

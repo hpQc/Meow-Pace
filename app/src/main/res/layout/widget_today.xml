@@ -1,9 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- 2×2 小组件：标题 + 完成率 + 进度 + 今日要做的几件事。
+     颜色全部走 @color 资源，日/夜由 values / values-night 自动切换。 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:padding="14dp"
+    android:padding="12dp"
     android:background="@drawable/widget_bg">
 
     <LinearLayout
@@ -18,8 +21,9 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:text="喵步同行"
-            android:textSize="13sp"
-            android:textColor="#FF2E4A33"
+            android:textSize="12sp"
+            android:textStyle="bold"
+            android:textColor="@color/widget_title"
             android:maxLines="1" />
 
         <TextView
@@ -27,29 +31,35 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="0%"
-            android:textSize="20sp"
+            android:textSize="22sp"
             android:textStyle="bold"
-            android:textColor="#FF2E4A33" />
+            android:textColor="@color/widget_title" />
     </LinearLayout>
 
     <TextView
         android:id="@+id/widget_progress"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="2dp"
         android:text="今天还没有任务"
-        android:textSize="12sp"
-        android:textColor="#FF4C7A4F"
-        android:maxLines="1" />
+        android:textSize="11sp"
+        android:textColor="@color/widget_sub"
+        android:maxLines="1"
+        android:ellipsize="end" />
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:layout_marginTop="6dp"
+        android:layout_marginBottom="4dp"
+        android:background="@color/widget_divider" />
 
     <TextView
         android:id="@+id/widget_task1"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
         android:text="—"
-        android:textSize="14sp"
-        android:textColor="#FF23301F"
+        android:textSize="12sp"
+        android:textColor="@color/widget_task"
         android:maxLines="1"
         android:ellipsize="end" />
 
@@ -57,10 +67,10 @@
         android:id="@+id/widget_task2"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
+        android:layout_marginTop="3dp"
         android:text=""
-        android:textSize="14sp"
-        android:textColor="#FF23301F"
+        android:textSize="12sp"
+        android:textColor="@color/widget_task"
         android:maxLines="1"
         android:ellipsize="end" />
 
@@ -68,10 +78,10 @@
         android:id="@+id/widget_task3"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
+        android:layout_marginTop="3dp"
         android:text=""
-        android:textSize="14sp"
-        android:textColor="#FF23301F"
+        android:textSize="12sp"
+        android:textColor="@color/widget_task"
         android:maxLines="1"
         android:ellipsize="end" />
 </LinearLayout>

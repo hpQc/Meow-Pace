@@ -6,33 +6,62 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
+import com.infinite.progress.BuildConfig
 import com.infinite.progress.R
+import com.infinite.progress.data.Updater
 import com.infinite.progress.ui.component.CollapsibleSection
 import com.infinite.progress.ui.icons.AppIcons
+import kotlinx.coroutines.launch
 
 private data class VersionEntry(val version: String, val date: String, val items: List<String>)
 
 /** 每次版本都记一笔，条目尽量短；关于页折叠展示，不占篇幅。 */
 private val VersionLog = listOf(
+    VersionEntry(
+        "0.4.6", "12-07",
+        listOf(
+            "每日任务次日结算：每次打卡生成一条永久「已完成」记录，次日照样在「已完成」里看得到当天，过去的每日任务不再直接消失",
+            "长期任务只在结束日计入首页「今日要完成」数量，中间几天不再虚增",
+            "新建每日任务可选「开始日期」；开始日设成明天的每日任务不再跑到今天打卡里（移到「未来」）",
+            "底栏「双击当前 Tab 图标」平滑回到顶部；右下角「回到顶部」按钮改为平滑动画；首页顶部下拉刷新「今日工作台」",
+            "底栏进出改平滑动画，修点右下角 GitHub 留言板时底栏「先闪一下」的问题",
+            "修夜间模式下「练习」「更多」页主标题看不见",
+            "数据页与首页统计区间新增「全部」，一次看全部记录",
+            "任务详情备注增加「复制」按钮",
+            "更多页新增「番茄闹钟」「猫猫提醒」二级页（入口先放，功能稍后实现）",
+            "小组件重做为 2×2 日/夜双配色，理顺内部内容排布，点整块进 App",
+            "关于页新增「检查更新」（GitHub Releases 自动检测、手动下载安装）；英文名 Meow Pace",
+        ),
+    ),
     VersionEntry(
         "0.4.5", "12-06",
         listOf(
@@ -214,12 +243,14 @@ fun AboutScreen(versionName: String, onBack: () -> Unit) {
                     )
                     Text("版本 $versionName", style = MaterialTheme.typography.bodyMedium)
                     Text(
-                        "更新 2026-12-06",
+                        "更新 2026-12-07",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
+
+            UpdateSection(versionName)
 
             Text("开发进度", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
             // 只保留最近 5 条：进度越积越多，全列出来会占满整页
@@ -268,6 +299,102 @@ fun AboutScreen(versionName: String, onBack: () -> Unit) {
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private sealed interface UpdateState {
+    data object Idle : UpdateState
+    data object Checking : UpdateState
+    data object UpToDate : UpdateState
+    data class Available(val info: Updater.ReleaseInfo) : UpdateState
+    data class Downloading(val info: Updater.ReleaseInfo) : UpdateState
+    data class Failed(val message: String) : UpdateState
+}
+
+private fun statusText(s: UpdateState): String = when (s) {
+    UpdateState.Idle -> "点按钮检查 GitHub 上有没有新版本"
+    UpdateState.Checking -> "正在检查…"
+    UpdateState.UpToDate -> "已是最新版本"
+    is UpdateState.Available -> "发现新版本 v${s.info.version}"
+    is UpdateState.Downloading -> "正在下载 v${s.info.version}…"
+    is UpdateState.Failed -> s.message
+}
+
+/** 关于页的「检查更新」卡片：自动检测 + 手动下载安装（不静默更新）。 */
+@Composable
+private fun UpdateSection(currentVersion: String) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var state by remember { mutableStateOf<UpdateState>(UpdateState.Idle) }
+
+    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("版本更新", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                Text(
+                    "当前 $currentVersion",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Text(
+                statusText(state),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                when (val s = state) {
+                    is UpdateState.Available -> {
+                        Button(onClick = {
+                            val url = s.info.apkUrl
+                            if (url == null) {
+                                Updater.openReleasesPage(context)
+                            } else {
+                                scope.launch {
+                                    state = UpdateState.Downloading(s.info)
+                                    val file = Updater.downloadApk(context, url)
+                                    if (file != null) {
+                                        Updater.installApk(context, file)
+                                        state = UpdateState.Idle
+                                    } else {
+                                        state = UpdateState.Failed("下载失败，请稍后重试，或到 Releases 页手动下载")
+                                    }
+                                }
+                            }
+                        }) { Text("下载并安装 v${s.info.version}") }
+                        TextButton(onClick = { Updater.openReleasesPage(context) }) { Text("浏览器打开") }
+                    }
+                    is UpdateState.Downloading -> {
+                        Button(onClick = {}, enabled = false) { Text("下载中…") }
+                    }
+                    else -> {
+                        Button(
+                            enabled = state != UpdateState.Checking,
+                            onClick = {
+                                scope.launch {
+                                    state = UpdateState.Checking
+                                    val r = Updater.fetchLatest()
+                                    state = r.fold(
+                                        onSuccess = { info ->
+                                            if (Updater.isNewer(info.version, currentVersion)) {
+                                                UpdateState.Available(info)
+                                            } else {
+                                                UpdateState.UpToDate
+                                            }
+                                        },
+                                        onFailure = { e ->
+                                            UpdateState.Failed(
+                                                "检查失败：${e.message ?: "网络错误"}（仓库还没发布 Release 时也会这样）",
+                                            )
+                                        },
+                                    )
+                                }
+                            },
+                        ) { Text(if (state == UpdateState.Checking) "检查中…" else "检查更新") }
                     }
                 }
             }

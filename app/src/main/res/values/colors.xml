@@ -2,4 +2,11 @@
 <resources>
     <color name="pixel_bg">#FFFFFF</color>
     <color name="ic_launcher_background">#FFFFFF</color>
+
+    <!-- 小组件配色（日间）：沿用原来的奶油底 + 墨绿字，只把内容排布理顺 -->
+    <color name="widget_bg">#FFFBF6E9</color>
+    <color name="widget_title">#FF2E4A33</color>
+    <color name="widget_sub">#FF4C7A4F</color>
+    <color name="widget_task">#FF23301F</color>
+    <color name="widget_divider">#262E4A33</color>
 </resources>

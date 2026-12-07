@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 小组件配色（夜间）：深底浅字，保证夜里也能看清 -->
+    <color name="widget_bg">#FF23232B</color>
+    <color name="widget_title">#FFEDEAE0</color>
+    <color name="widget_sub">#FF9FBFA6</color>
+    <color name="widget_task">#FFE7E7EA</color>
+    <color name="widget_divider">#33FFFFFF</color>
+</resources>
