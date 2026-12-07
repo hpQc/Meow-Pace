@@ -6,12 +6,16 @@ import android.content.ContextWrapper
 import android.os.Build
 import android.window.BackEvent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -212,7 +216,13 @@ fun AppNavHost(nav: NavHostController) {
     val barVisible = onMainTab || pbActive
     val barSelected = navItemOf(pbRoute) ?: tabRoute ?: lastMainTab
     val barHeightDp = with(LocalDensity.current) { barHeightPx.toDp() }
-    val a2BottomPad = if (onMainTab) barHeightDp else 0.dp
+    // 主内容底部留白：主 Tab 需要（底栏浮在上面）；进二级页时平滑收缩到 0，
+    // 避免底部那块背景"白块"在切换瞬间跳一下/提前消失。预测返回时用 0 时长，不干扰其瞬时切换。
+    val a2BottomPad by animateDpAsState(
+        targetValue = if (onMainTab) barHeightDp else 0.dp,
+        animationSpec = tween(if (motion && !pbActive) 240 else 0),
+        label = "a2BottomPad",
+    )
 
     if (LocalWindowWidthClass.current == WidthClass.Compact) {
         Box(Modifier.fillMaxSize()) {
@@ -336,11 +346,27 @@ private fun AppNavGraph(nav: NavHostController, motion: Boolean, instantPop: Boo
     NavHost(
         navController = nav,
         startDestination = Routes.HOME,
-        // 一级 Tab 轻缩放淡入（只作用于内容）。
+        // 一级 Tab 轻缩放淡入（只作用于内容）。进入二级页改为"从右往左滑入"，与预测返回
+        // （把主界面从左往右拉回）方向搭配；同时旧页保持不动、被新页盖住，避免旧页/底色提前消失。
         enterTransition = {
-            if (motion) fadeIn(tween(180)) + scaleIn(tween(220), initialScale = 0.97f) else fadeIn(tween(0))
+            val targetSecondary = navItemOf(targetState.destination.route) == null
+            if (targetSecondary) {
+                if (motion) slideInHorizontally(tween(240)) { it } + fadeIn(tween(240)) else EnterTransition.None
+            } else {
+                if (motion) fadeIn(tween(180)) + scaleIn(tween(220), initialScale = 0.97f) else fadeIn(tween(0))
+            }
         },
-        exitTransition = { if (motion) fadeOut(tween(110)) else fadeOut(tween(0)) },
+        exitTransition = {
+            val targetSecondary = navItemOf(targetState.destination.route) == null
+            if (targetSecondary) {
+                // 推入二级页时旧页保持不动，让新页从右滑入盖住它（不淡出、不露出底层）
+                ExitTransition.None
+            } else if (motion) {
+                fadeOut(tween(110))
+            } else {
+                fadeOut(tween(0))
+            }
+        },
         // 普通返回（主 Tab 之间、回到首页）保留淡入淡出；预测返回提交(instantPop)时用 0，避免与自绘双层叠加闪帧。
         popEnterTransition = {
             if (instantPop) fadeIn(tween(0)) else if (motion) fadeIn(tween(180)) else fadeIn(tween(0))
