@@ -1,14 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 2×2 小组件：标题 + 完成率 + 进度 + 今日要做的几件事。
-     只用 LinearLayout / TextView（RemoteViews 支持），背景用纯色 @color，避免透明/载入失败。
-     日/夜由 values / values-night 的颜色自动切换。 -->
+<!-- 2×2 起、可放大：标题 + 完成率 + 进度 + 今日任务列表。
+     圆角背景（@drawable/widget_bg，与桌面图标风格一致）；任务槽位 1~6，
+     小组件拉大时由 Provider 按尺寸把更多任务填进来（见 TodayWidgetProvider）。
+     只用 LinearLayout / TextView（RemoteViews 支持）。 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widget_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:padding="12dp"
-    android:background="@color/widget_bg">
+    android:padding="14dp"
+    android:background="@drawable/widget_bg">
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -51,8 +52,8 @@
         android:id="@+id/widget_task1"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="6dp"
-        android:text="—"
+        android:layout_marginTop="7dp"
+        android:text=""
         android:textSize="12sp"
         android:textColor="@color/widget_task"
         android:maxLines="1"
@@ -79,4 +80,40 @@
         android:textColor="@color/widget_task"
         android:maxLines="1"
         android:ellipsize="end" />
+
+    <TextView
+        android:id="@+id/widget_task4"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="3dp"
+        android:text=""
+        android:textSize="12sp"
+        android:textColor="@color/widget_task"
+        android:maxLines="1"
+        android:ellipsize="end"
+        android:visibility="gone" />
+
+    <TextView
+        android:id="@+id/widget_task5"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="3dp"
+        android:text=""
+        android:textSize="12sp"
+        android:textColor="@color/widget_task"
+        android:maxLines="1"
+        android:ellipsize="end"
+        android:visibility="gone" />
+
+    <TextView
+        android:id="@+id/widget_task6"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="3dp"
+        android:text=""
+        android:textSize="12sp"
+        android:textColor="@color/widget_task"
+        android:maxLines="1"
+        android:ellipsize="end"
+        android:visibility="gone" />
 </LinearLayout>

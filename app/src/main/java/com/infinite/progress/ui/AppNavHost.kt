@@ -104,6 +104,11 @@ fun AppNavHost(nav: NavHostController) {
     var pendingPop by remember { mutableStateOf(false) }
     var pendingCancel by remember { mutableStateOf(false) }
 
+    // 从主 Tab 进入二级页时，底栏不要"先一步"消失：保持到新页面完全盖住它（等转场结束）再收起。
+    var holdBar by remember { mutableStateOf(false) }
+    var lastMainTab by remember { mutableStateOf(NavItem.HOME) }
+    var prevWasTab by remember { mutableStateOf(tabRoute != null) }
+
     // 双击「当前选中 Tab」→ 通知当前页平滑回顶。两次点击间隔 ≤350ms 才算双击。
     var lastReselectItem by remember { mutableStateOf<NavItem?>(null) }
     var lastReselectAt by remember { mutableLongStateOf(0L) }
@@ -193,11 +198,28 @@ fun AppNavHost(nav: NavHostController) {
         }
     }
 
+    // 记住最近所在的主 Tab（二级页期间底栏短暂停留时用它做选中项）
+    LaunchedEffect(tabRoute) {
+        if (tabRoute != null) lastMainTab = tabRoute
+    }
+    // 主 Tab → 二级页：转场期间先保持底栏，等新页面画出来（~260ms，略大于页面淡入 180ms）再收起
+    LaunchedEffect(route) {
+        val wasTab = prevWasTab
+        prevWasTab = (tabRoute != null)
+        if (tabRoute == null && wasTab) {
+            holdBar = true
+            delay(260)
+            holdBar = false
+        } else {
+            holdBar = false
+        }
+    }
+
     val a1 = if (pbActive) -widthPx * (1f - pbProgress) else 0f
     val a2 = if (pbActive) widthPx * pbProgress else 0f
     val onMainTab = tabRoute != null
-    val barVisible = onMainTab || pbActive
-    val barSelected = navItemOf(pbRoute) ?: tabRoute ?: NavItem.HOME
+    val barVisible = onMainTab || pbActive || holdBar
+    val barSelected = navItemOf(pbRoute) ?: tabRoute ?: lastMainTab
     val barHeightDp = with(LocalDensity.current) { barHeightPx.toDp() }
     val a2BottomPad = if (onMainTab) barHeightDp else 0.dp
 
