@@ -52,7 +52,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -89,6 +88,7 @@ import com.infinite.progress.ui.component.HeatmapSection
 import com.infinite.progress.ui.component.LocalCompleteFx
 import com.infinite.progress.ui.component.PriorityDot
 import com.infinite.progress.ui.component.QuickAddDialog
+import com.infinite.progress.ui.component.PullRefreshContainer
 import com.infinite.progress.ui.component.RangeChips
 import com.infinite.progress.ui.component.ScrollToTopEffect
 import com.infinite.progress.ui.component.TaskDetailDialog
@@ -121,8 +121,8 @@ fun HomeScreen(
         if (wide) {
             val wideScroll = rememberScrollState()
             ScrollToTopEffect(wideScroll)
-            PullToRefreshBox(
-                isRefreshing = ui.refreshing,
+            PullRefreshContainer(
+                refreshing = ui.refreshing,
                 onRefresh = { vm.refresh() },
                 modifier = Modifier.fillMaxSize(),
             ) {
@@ -172,8 +172,8 @@ fun HomeScreen(
             }
         } else {
             ScrollToTopEffect(homeListState)
-            PullToRefreshBox(
-                isRefreshing = ui.refreshing,
+            PullRefreshContainer(
+                refreshing = ui.refreshing,
                 onRefresh = { vm.refresh() },
                 modifier = Modifier.fillMaxSize(),
             ) {

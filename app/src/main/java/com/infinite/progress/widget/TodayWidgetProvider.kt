@@ -48,51 +48,59 @@ class TodayWidgetProvider : AppWidgetProvider() {
         }
 
         private fun render(context: Context, manager: AppWidgetManager, id: Int) {
-            ensureNative(context)
-            val overview = runCatching {
-                AppJson.decodeFromString(StatsOverview.serializer(), NativeBridge.statsOverview(System.currentTimeMillis()))
-            }.getOrDefault(StatsOverview())
-            val planned = overview.todayCompleted + overview.plannedToday
-            val pct = if (planned > 0) overview.todayCompleted * 100 / planned else 100
-
-            val nextTitles = runCatching {
-                val q = TaskQuery(
-                    statuses = listOf(TaskStatus.ACTIVE),
-                    planDateEq = java.time.LocalDate.now().toString(),
-                    limit = 3,
-                )
-                val page = AppJson.decodeFromString(Page.serializer(Task.serializer()), NativeBridge.queryTasks(AppJson.encodeToString(TaskQuery.serializer(), q)))
-                page.items.map { it.title }
-            }.getOrDefault(emptyList())
-
+            // 先建一个带静态文字的 RemoteViews：即使下面取数据/原生库出错，
+            // finally 里也一定会把它推上去，避免出现"透明占格 / 载入失败 / 卡桌面"。
             val views = RemoteViews(context.packageName, R.layout.widget_today)
-            views.setTextViewText(R.id.widget_pct, "$pct%")
-            views.setTextViewText(
-                R.id.widget_progress,
-                if (planned > 0) "今天已完成 ${overview.todayCompleted} / $planned 项" else "今天还没有任务喵",
-            )
-            val taskIds = intArrayOf(R.id.widget_task1, R.id.widget_task2, R.id.widget_task3)
-            if (nextTitles.isEmpty()) {
-                // 没有今日任务时给一句提示，避免 2×2 里空一块
-                views.setTextViewText(R.id.widget_task1, "点开加一件今天的任务喵")
-                views.setViewVisibility(R.id.widget_task1, android.view.View.VISIBLE)
-                views.setViewVisibility(R.id.widget_task2, android.view.View.GONE)
-                views.setViewVisibility(R.id.widget_task3, android.view.View.GONE)
-            } else {
-                taskIds.forEachIndexed { i, taskId ->
-                    val title = nextTitles.getOrNull(i)
-                    if (title != null) {
-                        views.setTextViewText(taskId, "· $title")
-                        views.setViewVisibility(taskId, android.view.View.VISIBLE)
-                    } else {
-                        views.setViewVisibility(taskId, android.view.View.GONE)
+            try {
+                ensureNative(context)
+                val overview = runCatching {
+                    AppJson.decodeFromString(StatsOverview.serializer(), NativeBridge.statsOverview(System.currentTimeMillis()))
+                }.getOrDefault(StatsOverview())
+                val planned = overview.todayCompleted + overview.plannedToday
+                val pct = if (planned > 0) overview.todayCompleted * 100 / planned else 100
+
+                val nextTitles = runCatching {
+                    val q = TaskQuery(
+                        statuses = listOf(TaskStatus.ACTIVE),
+                        planDateEq = java.time.LocalDate.now().toString(),
+                        limit = 3,
+                    )
+                    val page = AppJson.decodeFromString(Page.serializer(Task.serializer()), NativeBridge.queryTasks(AppJson.encodeToString(TaskQuery.serializer(), q)))
+                    page.items.map { it.title }
+                }.getOrDefault(emptyList())
+
+                views.setTextViewText(R.id.widget_pct, "$pct%")
+                views.setTextViewText(
+                    R.id.widget_progress,
+                    if (planned > 0) "今天已完成 ${overview.todayCompleted} / $planned 项" else "今天还没有任务喵",
+                )
+                val taskIds = intArrayOf(R.id.widget_task1, R.id.widget_task2, R.id.widget_task3)
+                if (nextTitles.isEmpty()) {
+                    views.setTextViewText(R.id.widget_task1, "点开加一件今天的任务喵")
+                    views.setViewVisibility(R.id.widget_task1, android.view.View.VISIBLE)
+                    views.setViewVisibility(R.id.widget_task2, android.view.View.GONE)
+                    views.setViewVisibility(R.id.widget_task3, android.view.View.GONE)
+                } else {
+                    taskIds.forEachIndexed { i, taskId ->
+                        val title = nextTitles.getOrNull(i)
+                        if (title != null) {
+                            views.setTextViewText(taskId, "· $title")
+                            views.setViewVisibility(taskId, android.view.View.VISIBLE)
+                        } else {
+                            views.setViewVisibility(taskId, android.view.View.GONE)
+                        }
                     }
                 }
+            } catch (_: Throwable) {
+                views.setTextViewText(R.id.widget_title, "喵步同行")
+                views.setTextViewText(R.id.widget_pct, "--")
+                views.setTextViewText(R.id.widget_progress, "打开 App 看看今日任务喵")
+                views.setViewVisibility(R.id.widget_task2, android.view.View.GONE)
+                views.setViewVisibility(R.id.widget_task3, android.view.View.GONE)
+            } finally {
+                views.setOnClickPendingIntent(R.id.widget_root, openApp(context))
+                manager.updateAppWidget(id, views)
             }
-            views.setOnClickPendingIntent(R.id.widget_root, openApp(context))
-            views.setOnClickPendingIntent(R.id.widget_title, openApp(context))
-            views.setOnClickPendingIntent(R.id.widget_task1, openApp(context))
-            manager.updateAppWidget(id, views)
         }
 
         private fun openApp(context: Context): PendingIntent {

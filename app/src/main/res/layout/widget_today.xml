@@ -1,13 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- 2×2 小组件：标题 + 完成率 + 进度 + 今日要做的几件事。
-     颜色全部走 @color 资源，日/夜由 values / values-night 自动切换。 -->
+     只用 LinearLayout / TextView（RemoteViews 支持），背景用纯色 @color，避免透明/载入失败。
+     日/夜由 values / values-night 的颜色自动切换。 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widget_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
     android:padding="12dp"
-    android:background="@drawable/widget_bg">
+    android:background="@color/widget_bg">
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -46,19 +47,11 @@
         android:maxLines="1"
         android:ellipsize="end" />
 
-    <!-- 分隔线：RemoteViews 只支持有限的控件，裸 <View> 不被支持会导致「载入窗口出现问题」，
-         这里改用 1dp 高的 TextView 画一条线。 -->
-    <TextView
-        android:layout_width="match_parent"
-        android:layout_height="1dp"
-        android:layout_marginTop="6dp"
-        android:layout_marginBottom="4dp"
-        android:background="@color/widget_divider" />
-
     <TextView
         android:id="@+id/widget_task1"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
         android:text="—"
         android:textSize="12sp"
         android:textColor="@color/widget_task"
