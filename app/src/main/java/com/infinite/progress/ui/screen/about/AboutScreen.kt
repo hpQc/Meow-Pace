@@ -49,7 +49,7 @@ private data class VersionEntry(val version: String, val date: String, val items
 /** 每次版本都记一笔，条目尽量短；关于页折叠展示，不占篇幅。 */
 private val VersionLog = listOf(
     VersionEntry(
-        "0.4.6", "12-07",
+        "0.4.6", "12-08",
         listOf(
             "每日任务次日结算：每次打卡生成一条永久「已完成」记录，次日照样在「已完成」里看得到当天，过去的每日任务不再直接消失",
             "长期任务只在结束日计入首页「今日要完成」数量，中间几天不再虚增",
@@ -64,6 +64,9 @@ private val VersionLog = listOf(
             "关于页新增「检查更新」（GitHub Releases 自动检测、手动下载安装）；英文名 Meow Pace",
             "底栏最终：进入二级页改为页面从右往左滑入、直接盖住底栏（不再先消失/同时缩）；预测返回镜像底栏独立、取消时不闪；底部留白只给主 Tab，二级页铺满整屏",
             "首页下拉刷新重做为自绘可回弹（修偶尔一直转圈）；小组件恢复圆角、按尺寸自适应显示更多任务、修透明占格/卡桌面；留言板延迟创建 WebView 以保留滑入动画",
+            "番茄钟从占位改为完整「任务导向」：选任务专注、番茄计入所选任务、勾选完成、可把大任务内部临时拆成子任务(带备注,全完成才完成原任务)、记录/统计、背景音；记录/统计在顶栏",
+            "每日任务改为逐任务统计：打卡页底部逐任务显示「已完成 X / 逾期 Y」(卡片背景、删除不残留)；逾期累计不可撤销、已完成＝应完成−逾期反推；逾期任务今天完成算入今日、无留白",
+            "首页「今日工作台」新增「NEW」新版本提示（每日最多检测 2 次，点击进关于页）；关于页新增 GitHub 仓库名+链接(外部浏览器)+图标；预测返回预览滚动位置与真实一致(含练习页)",
         ),
     ),
     VersionEntry(
@@ -247,7 +250,7 @@ fun AboutScreen(versionName: String, onBack: () -> Unit) {
                     )
                     Text("版本 $versionName", style = MaterialTheme.typography.bodyMedium)
                     Text(
-                        "更新 2026-12-07",
+                        "更新 2026-12-08",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

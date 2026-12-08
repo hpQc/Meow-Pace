@@ -1,7 +1,6 @@
-# 进度文档已合并
+# 进度文档
 
-本目录不再存放分册进度文档。唯一进度文档请见项目根：
+本目录存放历史进度流水账 `PROGRESS.md`（旧的、按 Token 累计的流水记录，保留备查）。
 
-- `D:\AIWork\infinite-progress\PROGRESS.md`（权威、单一）
-
-原 `进度-YYYYMMDD-第N份.md` 已归档至 `D:\AIWork\_archive\20261202-progress-merge\`（可逆、未删除）。
+- 权威开发文档（现在 / 为什么 / 怎么验证）：见 [`../开发过程-喵步同行.md`](../开发过程-喵步同行.md)
+- 历史流水账：[`PROGRESS.md`](PROGRESS.md)
