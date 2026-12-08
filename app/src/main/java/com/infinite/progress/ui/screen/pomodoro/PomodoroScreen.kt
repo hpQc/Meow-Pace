@@ -1,6 +1,7 @@
 package com.infinite.progress.ui.screen.pomodoro
 
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.widget.Toast
@@ -28,6 +29,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -44,6 +47,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -57,6 +61,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -131,6 +136,7 @@ fun PomodoroScreen(onBack: () -> Unit) {
     var showRecords by remember { mutableStateOf(false) }
     var showStats by remember { mutableStateOf(false) }
     var showSplit by remember { mutableStateOf(false) }
+    var showMore by remember { mutableStateOf(false) }
     var resetRequest by remember { mutableStateOf(false) }
     var confirmAction by remember { mutableStateOf<ConfirmKind?>(null) }
 
@@ -178,8 +184,29 @@ fun PomodoroScreen(onBack: () -> Unit) {
                     IconButton(onClick = onBack) { Icon(AppIcons.ArrowBack, contentDescription = "返回") }
                 },
                 actions = {
+                    // 记录 / 统计 入口移到顶栏，与设置同排；放松时光(Lo-Fi) 入口先占位。
+                    IconButton(onClick = { showRecords = true }) {
+                        Icon(AppIcons.Checklist, contentDescription = "专注记录")
+                    }
+                    IconButton(onClick = { showStats = true }) {
+                        Icon(AppIcons.Calendar, contentDescription = "专注统计")
+                    }
                     IconButton(onClick = { showSettings = true }) {
                         Icon(AppIcons.Brush, contentDescription = "番茄钟设置")
+                    }
+                    Box {
+                        IconButton(onClick = { showMore = true }) {
+                            Icon(AppIcons.MoreVert, contentDescription = "更多")
+                        }
+                        DropdownMenu(expanded = showMore, onDismissRequest = { showMore = false }) {
+                            DropdownMenuItem(
+                                text = { Text("放松时光 (Lo-Fi)") },
+                                onClick = {
+                                    showMore = false
+                                    openLofi(context)
+                                },
+                            )
+                        }
                     }
                 },
             )
@@ -194,9 +221,19 @@ fun PomodoroScreen(onBack: () -> Unit) {
                 .padding(top = 4.dp, bottom = 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            val split = snapshot.split
+            val currentPart = split?.currentPart
+            val taskTitleText = when {
+                split != null && currentPart != null ->
+                    "${split.taskTitle} · 第 ${currentPart.index}/${split.parts.size}" +
+                        if (currentPart.note.isNotBlank()) "：${currentPart.note}" else ""
+                split != null -> "${split.taskTitle}（拆分全部完成）"
+                else -> session.taskTitle ?: "自由专注"
+            }
             TaskCard(
-                title = session.taskTitle ?: "自由专注",
+                title = taskTitleText,
                 subtitle = when {
+                    split != null -> "已拆分为 ${split.parts.size} 份，逐份完成"
                     session.status != PomodoroStatus.IDLE -> "计时中已锁定"
                     session.taskId != null -> "点这里更换任务"
                     else -> "点这里选一个任务"
@@ -205,7 +242,17 @@ fun PomodoroScreen(onBack: () -> Unit) {
                 onClick = { showTaskPicker = true },
             )
 
-            if (session.taskId != null) {
+            if (split != null) {
+                Spacer(Modifier.height(8.dp))
+                SplitChecklist(
+                    split = split,
+                    onCompletePart = { vm.completeSplitPart(it) },
+                    onCompleteOriginal = {
+                        vm.completeOriginalTask()
+                        Toast.makeText(context, "已标记原任务完成", Toast.LENGTH_SHORT).show()
+                    },
+                )
+            } else if (session.taskId != null) {
                 Spacer(Modifier.height(8.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
@@ -281,8 +328,6 @@ fun PomodoroScreen(onBack: () -> Unit) {
             TodayCard(
                 today = today,
                 streak = streak,
-                onOpenRecords = { showRecords = true },
-                onOpenStats = { showStats = true },
             )
         }
     }
@@ -291,6 +336,7 @@ fun PomodoroScreen(onBack: () -> Unit) {
         TaskPickerDialog(
             tasks = tasks,
             currentId = session.taskId,
+            excludeId = snapshot.split?.taskId,
             onDismiss = { showTaskPicker = false },
             onPick = { id, title ->
                 vm.selectTask(id, title)
@@ -304,9 +350,9 @@ fun PomodoroScreen(onBack: () -> Unit) {
         SplitDialog(
             taskTitle = splitTitle,
             onDismiss = { showSplit = false },
-            onConfirm = { parts ->
-                vm.splitCurrentTask(parts)
-                Toast.makeText(context, "已拆分为 $parts 个小任务", Toast.LENGTH_SHORT).show()
+            onConfirm = { notes ->
+                vm.splitCurrentTask(notes)
+                Toast.makeText(context, "已拆分为 ${notes.size} 份", Toast.LENGTH_SHORT).show()
                 showSplit = false
             },
         )
@@ -426,6 +472,14 @@ private fun nextStepHint(session: PomodoroSession, snapshot: PomodoroSnapshot): 
     }
 }
 
+/**
+ * 预留入口：未来接入「放松时光：与你共享 Lo-Fi 故事」。
+ * TODO(lofi): 在此打开 Lo-Fi 故事 / 音频页面；当前为空实现，仅提示占位，保证不报错。
+ */
+private fun openLofi(context: Context) {
+    Toast.makeText(context, "放松时光（Lo-Fi）即将上线", Toast.LENGTH_SHORT).show()
+}
+
 @Composable
 private fun TaskCard(title: String, subtitle: String, locked: Boolean, onClick: () -> Unit) {
     Card(
@@ -453,6 +507,80 @@ private fun TaskCard(title: String, subtitle: String, locked: Boolean, onClick: 
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        }
+    }
+}
+
+@Composable
+private fun SplitChecklist(
+    split: PomodoroSplit,
+    onCompletePart: (Int) -> Unit,
+    onCompleteOriginal: () -> Unit,
+) {
+    Card(
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+            Text(
+                "拆分清单 · ${split.parts.count { it.done }}/${split.parts.size}",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(6.dp))
+            split.parts.forEach { part ->
+                val isCurrent = !part.done && split.currentPart?.index == part.index
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable(enabled = !part.done) { onCompletePart(part.index) }
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = if (part.done) AppIcons.CheckCircle else AppIcons.Check,
+                        contentDescription = if (part.done) "已完成" else "未完成，点击标记完成",
+                        tint = if (part.done || isCurrent) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.size(8.dp))
+                    Text(
+                        "第 ${part.index}/${split.parts.size}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    )
+                    Spacer(Modifier.size(8.dp))
+                    Text(
+                        text = part.note.ifBlank { "（无备注）" },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        textDecoration = if (part.done) TextDecoration.LineThrough else TextDecoration.None,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        if (part.done) "已完成" else "点完成",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (part.done) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            if (split.allDone) {
+                Button(onClick = onCompleteOriginal, modifier = Modifier.fillMaxWidth()) { Text("完成原任务") }
+            } else {
+                Text(
+                    "全部子任务完成后，才可以完成原任务。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
     }
 }
@@ -563,8 +691,6 @@ private fun SecondaryControls(
 private fun TodayCard(
     today: PomodoroStats.Day,
     streak: Int,
-    onOpenRecords: () -> Unit,
-    onOpenStats: () -> Unit,
 ) {
     Card(
         shape = MaterialTheme.shapes.large,
@@ -589,10 +715,6 @@ private fun TodayCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                TextButton(onClick = onOpenRecords) { Text("查看记录") }
-                TextButton(onClick = onOpenStats) { Text("统计") }
-            }
         }
     }
 }
@@ -609,10 +731,14 @@ private fun StatCell(value: String, label: String) {
 private fun TaskPickerDialog(
     tasks: List<Task>,
     currentId: String?,
+    excludeId: String?,
     onDismiss: () -> Unit,
     onPick: (String?, String?) -> Unit,
 ) {
-    val candidates = remember(tasks) { tasks.filter { it.status == TaskStatus.ACTIVE }.take(30) }
+    // 拆分期间原任务已拆开，不能再选回；从候选里剔除。
+    val candidates = remember(tasks, excludeId) {
+        tasks.filter { it.status == TaskStatus.ACTIVE && it.id != excludeId }.take(30)
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("本次专注做什么") },
@@ -650,16 +776,21 @@ private fun TaskPickerDialog(
 private fun SplitDialog(
     taskTitle: String,
     onDismiss: () -> Unit,
-    onConfirm: (Int) -> Unit,
+    onConfirm: (List<String>) -> Unit,
 ) {
     var parts by remember { mutableStateOf(3) }
+    // 固定 5 个槽位，按当前份数只显示前 parts 个，切换份数时已填内容不丢。
+    val notes = remember { mutableStateListOf("", "", "", "", "") }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("拆分为小任务") },
+        title = { Text("拆分为番茄钟内小份") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 Text(
-                    "把「$taskTitle」拆成几个小任务？会各自建成今天的独立任务。",
+                    "把「$taskTitle」拆成几份？每份写一句要做什么。只在本次番茄钟内，不进任务列表。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -668,13 +799,24 @@ private fun SplitDialog(
                         FilterChip(
                             selected = parts == n,
                             onClick = { parts = n },
-                            label = { Text("$n 个", style = MaterialTheme.typography.labelSmall) },
+                            label = { Text("$n 份", style = MaterialTheme.typography.labelSmall) },
                         )
                     }
                 }
+                (0 until parts).forEach { i ->
+                    OutlinedTextField(
+                        value = notes[i],
+                        onValueChange = { notes[i] = it.take(40) },
+                        label = { Text("第 ${i + 1}/${parts} 份备注") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             }
         },
-        confirmButton = { TextButton(onClick = { onConfirm(parts) }) { Text("拆分") } },
+        confirmButton = {
+            TextButton(onClick = { onConfirm((0 until parts).map { notes[it].trim() }) }) { Text("拆分") }
+        },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
     )
 }

@@ -9,6 +9,8 @@ import com.infinite.progress.ui.screen.pomodoro.PomodoroPosition
 import com.infinite.progress.ui.screen.pomodoro.PomodoroRecord
 import com.infinite.progress.ui.screen.pomodoro.PomodoroResult
 import com.infinite.progress.ui.screen.pomodoro.PomodoroSession
+import com.infinite.progress.ui.screen.pomodoro.PomodoroSplit
+import com.infinite.progress.ui.screen.pomodoro.PomodoroSplitPart
 import com.infinite.progress.ui.screen.pomodoro.PomodoroStatus
 import com.infinite.progress.ui.screen.pomodoro.PomodoroTimer
 import kotlinx.coroutines.CoroutineScope
@@ -27,6 +29,8 @@ data class PomodoroSnapshot(
     val position: PomodoroPosition,
     val config: PomodoroConfig,
     val elapsedMs: Long,
+    /** 当前任务的临时拆分（番茄钟内部，不进全局任务列表）；无拆分为 null。 */
+    val split: PomodoroSplit? = null,
 )
 
 /**
@@ -64,6 +68,9 @@ class PomodoroController(
                 wallNow = wallClockMs(),
             )
     private var cycle: PomodoroCycle = state.cycle.toModel()
+
+    /** 本次拆分的临时子任务；只跟当前 session.taskId 匹配时恢复，避免脏数据。 */
+    private var split: PomodoroSplit? = state.split?.toModel()?.takeIf { it.taskId == session.taskId }
 
     private val _snapshot = MutableStateFlow(buildSnapshot())
     val snapshot: StateFlow<PomodoroSnapshot> = _snapshot.asStateFlow()
@@ -108,6 +115,7 @@ class PomodoroController(
             position = PomodoroTimer.position(cycle, session.phase, cfg),
             config = cfg,
             elapsedMs = PomodoroTimer.elapsedMs(session, now),
+            split = split,
         )
     }
 
@@ -125,6 +133,7 @@ class PomodoroController(
             session = session.toStored(),
             cycle = cycle.toStored(),
             records = state.records,
+            split = split?.toStored(),
         )
         if (!store.save(state)) onPersistError?.invoke("番茄钟状态写入失败，本次改动只在内存里")
         push(now)
@@ -248,14 +257,45 @@ class PomodoroController(
     /** 任务关联只允许在未开始时改（第一版 4.2）。 */
     fun selectTask(taskId: String?, taskTitle: String?) = mutate {
         if (session.status != PomodoroStatus.IDLE) return@mutate
+        // 拆分期间原任务已"拆开"，不能再被选回专注目标；换成别的任务则放弃旧拆分。
+        if (split != null && taskId == split?.taskId) return@mutate
+        if (taskId != split?.taskId) split = null
         session = session.copy(taskId = taskId, taskTitle = taskTitle)
     }
+
+    /**
+     * 把当前专注任务拆成 [notes] 份临时子任务（2~5）。**只存番茄钟内部**，不建全局任务。
+     * notes 的大小即份数；每项是该份的备注。原任务已在拆分中，重复调用会覆盖旧拆分。
+     */
+    fun splitCurrentTask(notes: List<String>) = mutate {
+        val id = session.taskId ?: return@mutate
+        val title = session.taskTitle ?: return@mutate
+        val count = notes.size.coerceIn(2, 5)
+        split = PomodoroSplit(
+            taskId = id,
+            taskTitle = title,
+            parts = (1..count).map { i ->
+                PomodoroSplitPart(index = i, note = notes.getOrElse(i - 1) { "" }.trim())
+            },
+        )
+    }
+
+    /** 标记某一份子任务完成（done=true）；当前专注目标自动落到下一个未完成的。 */
+    fun completeSplitPart(index: Int) = mutate {
+        val s = split ?: return@mutate
+        if (s.parts.none { it.index == index && !it.done }) return@mutate
+        split = s.copy(parts = s.parts.map { if (it.index == index) it.copy(done = true) else it })
+    }
+
+    /** 清空本次拆分（完成原任务后调用）。 */
+    fun clearSplit() = mutate { split = null }
 
     /**
      * 当前任务被标记完成/拆分后回到"自由专注"：清空关联，卡片不再指向已结束的任务。
      * 只在未开始时清；运行中保留关联，避免把正在进行的那次专注的记录归到 null。
      */
     fun clearTask() = mutate {
+        split = null
         if (session.status != PomodoroStatus.IDLE) return@mutate
         session = session.copy(taskId = null, taskTitle = null)
     }

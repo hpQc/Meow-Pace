@@ -80,6 +80,31 @@ data class PomodoroSession(
 /** 轮次：完成数与历史累计分开保存，长休息只清前者。 */
 data class PomodoroCycle(val completedInCycle: Int = 0, val totalCompleted: Int = 0)
 
+/**
+ * 番茄钟内部的临时子任务（拆分）一份。**不落全局任务列表**，只随番茄钟状态存盘。
+ * index 从 1 起，note 是"这份要做什么"的一句话备注，done 表示已做完。
+ */
+data class PomodoroSplitPart(
+    val index: Int,
+    val note: String = "",
+    val done: Boolean = false,
+)
+
+/**
+ * 对当前专注任务的一次拆分：原任务拆成 [parts] 份临时子任务。
+ * 关联的是 [taskId] 那条原任务；只有全部完成才允许把原任务标完成。
+ */
+data class PomodoroSplit(
+    val taskId: String,
+    val taskTitle: String,
+    val parts: List<PomodoroSplitPart> = emptyList(),
+) {
+    /** 当前应专注的那一份 = 第一个未完成的；全部完成则为 null。 */
+    val currentPart: PomodoroSplitPart? get() = parts.firstOrNull { !it.done }
+
+    val allDone: Boolean get() = parts.isNotEmpty() && parts.all { it.done }
+}
+
 /** 历史记录一条 = 一个结算过的阶段。 */
 data class PomodoroRecord(
     val id: String,

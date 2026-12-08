@@ -6,6 +6,8 @@ import com.infinite.progress.ui.screen.pomodoro.PomodoroPhase
 import com.infinite.progress.ui.screen.pomodoro.PomodoroRecord
 import com.infinite.progress.ui.screen.pomodoro.PomodoroResult
 import com.infinite.progress.ui.screen.pomodoro.PomodoroSession
+import com.infinite.progress.ui.screen.pomodoro.PomodoroSplit
+import com.infinite.progress.ui.screen.pomodoro.PomodoroSplitPart
 import com.infinite.progress.ui.screen.pomodoro.PomodoroStatus
 import kotlinx.serialization.Serializable
 
@@ -64,13 +66,31 @@ data class StoredRecord(
 @Serializable
 data class StoredCycle(val completedInCycle: Int = 0, val totalCompleted: Int = 0)
 
-/** 整个番茄钟的落盘状态：当前会话 + 轮次 + 历史记录。 */
+/** 一份临时子任务的落盘形态。 */
+@Serializable
+data class StoredSplitPart(
+    val index: Int,
+    val note: String = "",
+    val done: Boolean = false,
+)
+
+/** 一次拆分的落盘形态：原任务 id/标题 + 各份子任务。 */
+@Serializable
+data class StoredSplit(
+    val taskId: String,
+    val taskTitle: String,
+    val parts: List<StoredSplitPart> = emptyList(),
+)
+
+/** 整个番茄钟的落盘状态：当前会话 + 轮次 + 历史记录 + 本次拆分的临时子任务。 */
 @Serializable
 data class PomodoroState(
     val version: Int = 1,
     val session: StoredSession? = null,
     val cycle: StoredCycle = StoredCycle(),
     val records: List<StoredRecord> = emptyList(),
+    /** 拆分只存在于番茄钟内部，不进全局任务列表；重启从这里恢复。 */
+    val split: StoredSplit? = null,
 )
 
 private fun phaseOf(raw: String?): PomodoroPhase =
@@ -161,3 +181,15 @@ fun StoredRecord.toModel() = PomodoroRecord(
 fun PomodoroCycle.toStored() = StoredCycle(completedInCycle = completedInCycle, totalCompleted = totalCompleted)
 
 fun StoredCycle.toModel() = PomodoroCycle(completedInCycle = completedInCycle, totalCompleted = totalCompleted)
+
+fun PomodoroSplit.toStored() = StoredSplit(
+    taskId = taskId,
+    taskTitle = taskTitle,
+    parts = parts.map { StoredSplitPart(it.index, it.note, it.done) },
+)
+
+fun StoredSplit.toModel() = PomodoroSplit(
+    taskId = taskId,
+    taskTitle = taskTitle,
+    parts = parts.map { PomodoroSplitPart(it.index, it.note, it.done) },
+)

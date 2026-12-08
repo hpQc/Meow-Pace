@@ -3,18 +3,15 @@ package com.infinite.progress.ui.screen.pomodoro
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.infinite.progress.data.Settings
-import com.infinite.progress.data.model.Priority
 import com.infinite.progress.data.model.Task
 import com.infinite.progress.data.pomodoro.PomodoroSnapshot
 import com.infinite.progress.di.ServiceLocator
-import com.infinite.progress.util.DateUtils
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import java.util.UUID
 
 /** 设置弹层用的扁平模型（只含番茄钟相关的字段）。 */
 data class PomodoroSettingsUi(
@@ -96,6 +93,8 @@ class PomodoroViewModel : ViewModel() {
 
     /** 一键把当前专注任务标记完成：走 TaskRepository，成功后清空当前任务（未开始时）。 */
     fun completeCurrentTask() {
+        // 拆分进行中或已拆开时，必须先逐份完成、再走 completeOriginalTask，不能直接标完成原任务。
+        if (snapshot.value.split != null) return
         val id = snapshot.value.session.taskId ?: return
         viewModelScope.launch {
             runCatching { taskRepo.complete(id) }
@@ -103,29 +102,20 @@ class PomodoroViewModel : ViewModel() {
         }
     }
 
-    /** 把当前任务拆成 [parts]（2~5）个独立小任务，沿用原任务优先级、落到今天。 */
-    fun splitCurrentTask(parts: Int) {
-        val session = snapshot.value.session
-        val title = session.taskTitle ?: return
-        val count = parts.coerceIn(2, 5)
-        val priority = taskRepo.allTasks.value.firstOrNull { it.id == session.taskId }?.priority
-            ?: Priority.MEDIUM
-        val today = DateUtils.today()
-        val now = System.currentTimeMillis()
+    /** 拆分：把当前任务拆成 [notes] 份临时子任务（2~5），每项是该份备注。只在番茄钟内部，不建全局任务。 */
+    fun splitCurrentTask(notes: List<String>) = controller.splitCurrentTask(notes)
+
+    /** 逐份完成：标记某一份子任务完成。 */
+    fun completeSplitPart(index: Int) = controller.completeSplitPart(index)
+
+    /** 全部子任务完成后，才允许把外面那条原任务标完成，并清空本次拆分。 */
+    fun completeOriginalTask() {
+        val split = snapshot.value.split ?: return
+        if (!split.allDone) return
         viewModelScope.launch {
-            runCatching {
-                (1..count).forEach { i ->
-                    taskRepo.create(
-                        Task(
-                            id = UUID.randomUUID().toString(),
-                            title = "$title $i/$count",
-                            priority = priority,
-                            planDate = today,
-                            createdAt = now,
-                        ),
-                    )
-                }
-            }
+            runCatching { taskRepo.complete(split.taskId) }
+            controller.clearSplit()
+            controller.clearTask()
         }
     }
 
