@@ -3,15 +3,18 @@ package com.infinite.progress.ui.screen.pomodoro
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.infinite.progress.data.Settings
+import com.infinite.progress.data.model.Priority
 import com.infinite.progress.data.model.Task
 import com.infinite.progress.data.pomodoro.PomodoroSnapshot
 import com.infinite.progress.di.ServiceLocator
+import com.infinite.progress.util.DateUtils
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.util.UUID
 
 /** 设置弹层用的扁平模型（只含番茄钟相关的字段）。 */
 data class PomodoroSettingsUi(
@@ -90,6 +93,41 @@ class PomodoroViewModel : ViewModel() {
     fun interrupt(reason: String?, note: String?) = controller.interrupt(reason, note)
     fun reset(saveRecord: Boolean) = controller.reset(saveRecord)
     fun selectTask(taskId: String?, title: String?) = controller.selectTask(taskId, title)
+
+    /** 一键把当前专注任务标记完成：走 TaskRepository，成功后清空当前任务（未开始时）。 */
+    fun completeCurrentTask() {
+        val id = snapshot.value.session.taskId ?: return
+        viewModelScope.launch {
+            runCatching { taskRepo.complete(id) }
+            controller.clearTask()
+        }
+    }
+
+    /** 把当前任务拆成 [parts]（2~5）个独立小任务，沿用原任务优先级、落到今天。 */
+    fun splitCurrentTask(parts: Int) {
+        val session = snapshot.value.session
+        val title = session.taskTitle ?: return
+        val count = parts.coerceIn(2, 5)
+        val priority = taskRepo.allTasks.value.firstOrNull { it.id == session.taskId }?.priority
+            ?: Priority.MEDIUM
+        val today = DateUtils.today()
+        val now = System.currentTimeMillis()
+        viewModelScope.launch {
+            runCatching {
+                (1..count).forEach { i ->
+                    taskRepo.create(
+                        Task(
+                            id = UUID.randomUUID().toString(),
+                            title = "$title $i/$count",
+                            priority = priority,
+                            planDate = today,
+                            createdAt = now,
+                        ),
+                    )
+                }
+            }
+        }
+    }
 
     fun saveSettings(next: PomodoroSettingsUi) {
         viewModelScope.launch {

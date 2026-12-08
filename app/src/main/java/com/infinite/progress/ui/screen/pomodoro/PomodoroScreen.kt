@@ -3,6 +3,7 @@ package com.infinite.progress.ui.screen.pomodoro
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
@@ -31,7 +32,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -130,6 +130,7 @@ fun PomodoroScreen(onBack: () -> Unit) {
     var showInterrupt by remember { mutableStateOf(false) }
     var showRecords by remember { mutableStateOf(false) }
     var showStats by remember { mutableStateOf(false) }
+    var showSplit by remember { mutableStateOf(false) }
     var resetRequest by remember { mutableStateOf(false) }
     var confirmAction by remember { mutableStateOf<ConfirmKind?>(null) }
 
@@ -204,6 +205,23 @@ fun PomodoroScreen(onBack: () -> Unit) {
                 onClick = { showTaskPicker = true },
             )
 
+            if (session.taskId != null) {
+                Spacer(Modifier.height(8.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            vm.completeCurrentTask()
+                            Toast.makeText(context, "已标记完成", Toast.LENGTH_SHORT).show()
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) { Text("标记完成") }
+                    OutlinedButton(
+                        onClick = { showSplit = true },
+                        modifier = Modifier.weight(1f),
+                    ) { Text("拆分") }
+                }
+            }
+
             Spacer(Modifier.height(14.dp))
 
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -263,7 +281,6 @@ fun PomodoroScreen(onBack: () -> Unit) {
             TodayCard(
                 today = today,
                 streak = streak,
-                goal = settings.dailyGoal,
                 onOpenRecords = { showRecords = true },
                 onOpenStats = { showStats = true },
             )
@@ -278,6 +295,19 @@ fun PomodoroScreen(onBack: () -> Unit) {
             onPick = { id, title ->
                 vm.selectTask(id, title)
                 showTaskPicker = false
+            },
+        )
+    }
+
+    val splitTitle = session.taskTitle
+    if (showSplit && splitTitle != null) {
+        SplitDialog(
+            taskTitle = splitTitle,
+            onDismiss = { showSplit = false },
+            onConfirm = { parts ->
+                vm.splitCurrentTask(parts)
+                Toast.makeText(context, "已拆分为 $parts 个小任务", Toast.LENGTH_SHORT).show()
+                showSplit = false
             },
         )
     }
@@ -533,7 +563,6 @@ private fun SecondaryControls(
 private fun TodayCard(
     today: PomodoroStats.Day,
     streak: Int,
-    goal: Int,
     onOpenRecords: () -> Unit,
     onOpenStats: () -> Unit,
 ) {
@@ -554,14 +583,9 @@ private fun TodayCard(
                 StatCell("${today.focusMs / MINUTE_MS}", "分钟专注")
                 StatCell("${(today.completionRate * 100).toInt()}%", "完成率")
             }
-            Spacer(Modifier.height(12.dp))
-            LinearProgressIndicator(
-                progress = { (today.focusCount.toFloat() / goal.coerceAtLeast(1)).coerceIn(0f, 1f) },
-                modifier = Modifier.fillMaxWidth(),
-            )
             Spacer(Modifier.height(8.dp))
             Text(
-                "每日目标 $goal 个 · 已完成 ${today.focusCount} · 连续 $streak 天",
+                "今日已完成 ${today.focusCount} 个 · 连续 $streak 天",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -619,6 +643,39 @@ private fun TaskPickerDialog(
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
+    )
+}
+
+@Composable
+private fun SplitDialog(
+    taskTitle: String,
+    onDismiss: () -> Unit,
+    onConfirm: (Int) -> Unit,
+) {
+    var parts by remember { mutableStateOf(3) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("拆分为小任务") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "把「$taskTitle」拆成几个小任务？会各自建成今天的独立任务。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    (2..5).forEach { n ->
+                        FilterChip(
+                            selected = parts == n,
+                            onClick = { parts = n },
+                            label = { Text("$n 个", style = MaterialTheme.typography.labelSmall) },
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onConfirm(parts) }) { Text("拆分") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
     )
 }
 
@@ -704,7 +761,6 @@ private fun SettingsDialog(
                 StepperRow("短休息", draft.shortBreakMinutes, "分钟", 1, 60) { draft = draft.copy(shortBreakMinutes = it) }
                 StepperRow("长休息", draft.longBreakMinutes, "分钟", 1, 120) { draft = draft.copy(longBreakMinutes = it) }
                 StepperRow("长休息间隔", draft.longBreakInterval, "个", 2, 12) { draft = draft.copy(longBreakInterval = it) }
-                StepperRow("每日目标", draft.dailyGoal, "个", 1, 40) { draft = draft.copy(dailyGoal = it) }
                 SwitchRow("自动开始下一阶段", draft.autoStartNext) { draft = draft.copy(autoStartNext = it) }
                 SwitchRow("声音提醒", draft.soundEnabled) { draft = draft.copy(soundEnabled = it) }
                 SwitchRow("振动提醒", draft.vibrationEnabled) { draft = draft.copy(vibrationEnabled = it) }

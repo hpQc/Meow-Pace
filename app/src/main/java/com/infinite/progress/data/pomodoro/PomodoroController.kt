@@ -251,6 +251,15 @@ class PomodoroController(
         session = session.copy(taskId = taskId, taskTitle = taskTitle)
     }
 
+    /**
+     * 当前任务被标记完成/拆分后回到"自由专注"：清空关联，卡片不再指向已结束的任务。
+     * 只在未开始时清；运行中保留关联，避免把正在进行的那次专注的记录归到 null。
+     */
+    fun clearTask() = mutate {
+        if (session.status != PomodoroStatus.IDLE) return@mutate
+        session = session.copy(taskId = null, taskTitle = null)
+    }
+
     /** 设置改动：未开始的阶段立刻用新时长，运行中的阶段保持原目标（第一版 4.3）。 */
     fun onConfigChanged() = mutate {
         if (session.status == PomodoroStatus.IDLE) {
