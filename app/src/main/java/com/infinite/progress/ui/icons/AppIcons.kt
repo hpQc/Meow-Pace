@@ -121,6 +121,18 @@ object AppIcons {
         }
     }
 
+    /** GitHub 仓库入口：极简 Octocat 猫头（双耳+双眼+嘴），辨识度够用。 */
+    val GitHub: ImageVector by lazy {
+        lineIcon("GitHub") {
+            circle(12f, 12f, 8.5f)
+            moveTo(5.6f, 6.2f); lineTo(8.6f, 8.2f)
+            moveTo(18.4f, 6.2f); lineTo(15.4f, 8.2f)
+            dot(9.2f, 11.4f); dot(14.8f, 11.4f)
+            moveTo(11.2f, 14.2f); lineTo(12.8f, 14.2f)
+            moveTo(12f, 14.2f); lineTo(12f, 15.8f)
+        }
+    }
+
     val Info: ImageVector by lazy {
         lineIcon("Info") {
             circle(12f, 12f, 8f)

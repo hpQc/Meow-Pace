@@ -15,6 +15,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -97,7 +98,8 @@ fun PullRefreshContainer(
         }
     }
 
-    Box(modifier.nestedScroll(connection)) {
+    // clipToBounds：下拉把内容整体下移时，裁到本容器内（容器在底栏之上），避免内容盖住下面的底栏。
+    Box(modifier.nestedScroll(connection).clipToBounds()) {
         Box(Modifier.fillMaxSize().graphicsLayer { translationY = pull }) {
             content()
         }

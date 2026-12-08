@@ -1,5 +1,7 @@
 package com.infinite.progress.ui.screen.about
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -236,7 +238,7 @@ fun AboutScreen(versionName: String, onBack: () -> Unit) {
                     modifier = Modifier.size(56.dp).clip(RoundedCornerShape(14.dp)),
                 )
                 Spacer(Modifier.width(12.dp))
-                Column {
+                Column(Modifier.weight(1f)) {
                     Text("喵步同行", style = MaterialTheme.typography.headlineSmall)
                     Text(
                         "Meow Pace",
@@ -250,6 +252,7 @@ fun AboutScreen(versionName: String, onBack: () -> Unit) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                RepoLink()
             }
 
             UpdateSection(versionName)
@@ -303,6 +306,45 @@ fun AboutScreen(versionName: String, onBack: () -> Unit) {
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+/** 关于页右上角：GitHub 仓库名 + 链接（点开用外部浏览器打开仓库）。 */
+@Composable
+private fun RepoLink() {
+    val ctx = LocalContext.current
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        onClick = {
+            runCatching {
+                ctx.startActivity(
+                    Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/hpQc/Meow-Pace"))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+            }
+        },
+    ) {
+        Row(
+            Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                AppIcons.GitHub,
+                contentDescription = "GitHub 仓库",
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(16.dp),
+            )
+            Spacer(Modifier.width(6.dp))
+            Column {
+                Text(
+                    "GitHub",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text("Meow-Pace", style = MaterialTheme.typography.labelMedium)
             }
         }
     }
