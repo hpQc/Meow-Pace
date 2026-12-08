@@ -112,6 +112,10 @@ fun HomeScreen(
 ) {
     val ui by vm.ui.collectAsStateWithLifecycle()
     val profile by vm.profile.collectAsStateWithLifecycle()
+    // 直接采集设置里的瀑布流开关（避免经 ViewModel 缓存不生效）
+    val appSettings by com.infinite.progress.di.ServiceLocator.settingsRepository.settings
+        .collectAsStateWithLifecycle(initialValue = null)
+    val waterfallMode = appSettings?.taskWaterfall == true
     var linking by remember { mutableStateOf(false) }
     var quickAdd by remember { mutableStateOf(false) }
     // 热力图当前选中的类别（0 打卡 / 1 练习 / 2 运动），提升到这里让「贴片卡片」跟着联动
@@ -143,7 +147,7 @@ fun HomeScreen(
                         when (m) {
                             HomeModule.TODAY -> if (ui.modules.today) {
                                 DashboardCard {
-                                    TodayTasksSection(ui.todayTasks, vm::complete, { quickAdd = true }, ui.modules.waterfall) {
+                                    TodayTasksSection(ui.todayTasks, vm::complete, { quickAdd = true }, waterfallMode) {
                                         onOpenTasks(TaskFilterArg.Today)
                                     }
                                 }
@@ -195,7 +199,7 @@ fun HomeScreen(
                         HomeModule.TODAY -> if (ui.modules.today) {
                             item(key = "today") {
                                 DashboardCard {
-                                    TodayTasksSection(ui.todayTasks, vm::complete, { quickAdd = true }, ui.modules.waterfall) {
+                                    TodayTasksSection(ui.todayTasks, vm::complete, { quickAdd = true }, waterfallMode) {
                                         onOpenTasks(TaskFilterArg.Today)
                                     }
                                 }

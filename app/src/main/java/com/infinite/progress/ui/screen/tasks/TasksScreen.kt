@@ -99,6 +99,10 @@ import java.util.UUID
 @Composable
 fun TasksScreen(vm: TasksViewModel = viewModel()) {
     val ui by vm.ui.collectAsStateWithLifecycle()
+    // 直接采集设置里的瀑布流开关（避免经 ViewModel 缓存导致不生效）
+    val appSettings by com.infinite.progress.di.ServiceLocator.settingsRepository.settings
+        .collectAsStateWithLifecycle(initialValue = null)
+    val waterfallMode = appSettings?.taskWaterfall == true
     val wide = LocalWindowWidthClass.current == WidthClass.Expanded
     var creating by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<Task?>(null) }
@@ -150,7 +154,7 @@ fun TasksScreen(vm: TasksViewModel = viewModel()) {
                     CheckInSection(
                         tasks = ui.today,
                         vm = vm,
-                        waterfall = ui.taskWaterfall,
+                        waterfall = waterfallMode,
                         onEdit = { editing = it },
                         onChangeTime = { changingTime = it },
                     )
@@ -178,18 +182,18 @@ fun TasksScreen(vm: TasksViewModel = viewModel()) {
                             to = ui.rangeTo.orEmpty(),
                             tasks = rangeTasks,
                             vm = vm,
-                            waterfall = ui.taskWaterfall,
+                            waterfall = waterfallMode,
                             onEdit = { editing = it },
                             onChangeTime = { changingTime = it },
                         )
                     }
                 } else {
                     item { DailyListCard(ui.dailyRows) }
-                    item { TaskGroup("逾期", ui.overdue, vm, ui.taskWaterfall, onEdit = { editing = it }, onChangeTime = { changingTime = it }) }
-                    item { TaskGroup("未来", ui.future, vm, ui.taskWaterfall, onEdit = { editing = it }, onChangeTime = { changingTime = it }) }
-                    item { TaskGroup("已完成", ui.completed, vm, ui.taskWaterfall, onEdit = { editing = it }, onChangeTime = { changingTime = it }) }
-                    item { TaskGroup("已归档", ui.archived, vm, ui.taskWaterfall, onEdit = { editing = it }, onChangeTime = { changingTime = it }) }
-                    item { TaskGroup("已放弃", ui.abandoned, vm, ui.taskWaterfall, onEdit = { editing = it }, onChangeTime = { changingTime = it }) }
+                    item { TaskGroup("逾期", ui.overdue, vm, waterfallMode, onEdit = { editing = it }, onChangeTime = { changingTime = it }) }
+                    item { TaskGroup("未来", ui.future, vm, waterfallMode, onEdit = { editing = it }, onChangeTime = { changingTime = it }) }
+                    item { TaskGroup("已完成", ui.completed, vm, waterfallMode, onEdit = { editing = it }, onChangeTime = { changingTime = it }) }
+                    item { TaskGroup("已归档", ui.archived, vm, waterfallMode, onEdit = { editing = it }, onChangeTime = { changingTime = it }) }
+                    item { TaskGroup("已放弃", ui.abandoned, vm, waterfallMode, onEdit = { editing = it }, onChangeTime = { changingTime = it }) }
                 }
             }
             }
