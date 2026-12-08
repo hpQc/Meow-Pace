@@ -5,7 +5,7 @@ use chrono::{Days, NaiveDate};
 use rusqlite::{params, params_from_iter, types::Value, Connection, OptionalExtension, Result};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub const CURRENT_SCHEMA: i32 = 13;
+pub const CURRENT_SCHEMA: i32 = 14;
 
 pub(crate) const SCHEMA_V1: &str = r#"
 CREATE TABLE IF NOT EXISTS task (
@@ -222,6 +222,20 @@ pub fn migrate(conn: &Connection) -> Result<()> {
              COMMIT;",
         )?;
         conn.execute_batch("PRAGMA user_version = 13;")?;
+    }
+    if v < 14 {
+        // v14：每日任务改为「逐任务」统计。v13 的 daily_tally 保留，仅用于记录结算进度 settled_through，
+        // 不再累加全局数字；每个原始每日任务在 daily_task_tally 各占一行。
+        conn.execute_batch(
+            "BEGIN;
+             CREATE TABLE IF NOT EXISTS daily_task_tally (
+               task_id TEXT PRIMARY KEY,
+               expected INTEGER NOT NULL DEFAULT 0,
+               overdue INTEGER NOT NULL DEFAULT 0
+             );
+             COMMIT;",
+        )?;
+        conn.execute_batch("PRAGMA user_version = 14;")?;
     }
     Ok(())
 }
@@ -681,7 +695,8 @@ pub fn roll_daily_forward(conn: &Connection, today: &str) -> Result<()> {
     Ok(())
 }
 
-/// 把「截至昨天」的每一天逐个结算：expected += 当天应做的每日任务数，overdue += 当天没做到的条数。
+/// 把「截至昨天」的每一天逐个结算（逐任务）：每天给当天在册的原始每日任务
+/// `daily_task_tally.expected += 1`，当天没有打卡则 `overdue += 1`。
 /// 只处理尚未结算过的天（`settled_through`），最多回补 90 天；逾期累计后不可撤销。
 pub fn settle_daily(conn: &Connection, today: &str) -> Result<()> {
     conn.execute(
@@ -720,51 +735,64 @@ pub fn settle_daily(conn: &Connection, today: &str) -> Result<()> {
     if end.signed_duration_since(start).num_days() > 90 {
         start = end.checked_sub_days(Days::new(90)).unwrap_or(start);
     }
-    let mut total_expected: i64 = 0;
-    let mut total_overdue: i64 = 0;
     let mut d = start;
     while d <= end {
         let ds = d.format("%Y-%m-%d").to_string();
-        let expected: i64 = conn.query_row(
-            "SELECT COUNT(*) FROM task WHERE daily=1 AND status=0 AND linked_prev_id IS NULL AND date(created_at/1000,'unixepoch','localtime') <= ?1",
-            params![ds],
-            |r| r.get(0),
-        )?;
-        let done: i64 = conn.query_row(
-            "SELECT COUNT(DISTINCT task_id) FROM checkin WHERE date=?1 AND task_id IN (SELECT id FROM task WHERE daily=1 AND status=0 AND linked_prev_id IS NULL AND date(created_at/1000,'unixepoch','localtime') <= ?1)",
-            params![ds],
-            |r| r.get(0),
-        )?;
-        total_expected += expected;
-        total_overdue += (expected - done).max(0);
+        // 当天在册的原始每日任务（未完成快照 linked_prev_id 非空，排除）。
+        let ids: Vec<String> = {
+            let mut stmt = conn.prepare(
+                "SELECT id FROM task WHERE daily=1 AND status=0 AND linked_prev_id IS NULL AND date(created_at/1000,'unixepoch','localtime') <= ?1",
+            )?;
+            let rows = stmt.query_map(params![ds], |r| r.get::<_, String>(0))?;
+            rows.collect::<Result<Vec<String>>>()?
+        };
+        for id in ids {
+            let done: bool = conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM checkin WHERE task_id=?1 AND date=?2)",
+                params![id, ds],
+                |r| r.get(0),
+            )?;
+            let overdue_inc: i64 = if done { 0 } else { 1 };
+            conn.execute(
+                "INSERT INTO daily_task_tally (task_id, expected, overdue) VALUES (?1, 1, ?2)
+                 ON CONFLICT(task_id) DO UPDATE SET expected = expected + 1, overdue = overdue + ?2",
+                params![id, overdue_inc],
+            )?;
+        }
         match d.succ_opt() {
             Some(nd) => d = nd,
             None => break,
         }
     }
     conn.execute(
-        "UPDATE daily_tally SET expected = expected + ?1, overdue = overdue + ?2, settled_through = ?3 WHERE id=1",
-        params![total_expected, total_overdue, end.format("%Y-%m-%d").to_string()],
+        "UPDATE daily_tally SET settled_through = ?1 WHERE id=1",
+        params![end.format("%Y-%m-%d").to_string()],
     )?;
     Ok(())
 }
 
-/// 读每日任务累计统计：expected 应做累计、overdue 逾期累计、completed = expected - overdue（反推）。
-pub fn daily_tally(conn: &Connection) -> Result<DailyTally> {
-    conn.execute(
-        "INSERT OR IGNORE INTO daily_tally (id, expected, overdue, settled_through) VALUES (1,0,0,NULL)",
-        [],
+/// 读每日任务的逐任务统计：返回所有原始每日任务（含 active；已完成快照不算），
+/// left join daily_task_tally，缺省 0；completed = expected - overdue（反推）。
+pub fn daily_tally(conn: &Connection) -> Result<Vec<DailyTaskTally>> {
+    let mut stmt = conn.prepare(
+        "SELECT t.id, COALESCE(d.expected,0), COALESCE(d.overdue,0)
+         FROM task t LEFT JOIN daily_task_tally d ON d.task_id = t.id
+         WHERE t.daily=1 AND t.linked_prev_id IS NULL
+         ORDER BY t.sort, t.created_at",
     )?;
-    let (expected, overdue): (i64, i64) = conn.query_row(
-        "SELECT expected, overdue FROM daily_tally WHERE id=1",
-        [],
-        |r| Ok((r.get(0)?, r.get(1)?)),
-    )?;
-    Ok(DailyTally {
-        expected,
-        overdue,
-        completed: (expected - overdue).max(0),
-    })
+    let out = stmt
+        .query_map([], |r| {
+            let expected: i64 = r.get(1)?;
+            let overdue: i64 = r.get(2)?;
+            Ok(DailyTaskTally {
+                task_id: r.get(0)?,
+                expected,
+                overdue,
+                completed: (expected - overdue).max(0),
+            })
+        })?
+        .collect::<Result<Vec<DailyTaskTally>>>()?;
+    Ok(out)
 }
 
 fn insert_log(

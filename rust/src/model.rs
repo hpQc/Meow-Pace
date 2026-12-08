@@ -233,12 +233,10 @@ pub struct WorkoutSummary {
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase")]
-pub struct DailyTally {
-    /// 累计「应做」的每日任务次数（每天 × 当天在册的每日任务数）。
+pub struct DailyTaskTally {
+    pub task_id: String,
     pub expected: i64,
-    /// 累计「逾期」次数（该做没做的），只增不减、不可撤销。
     pub overdue: i64,
-    /// 累计「已完成」= expected - overdue（反推，不单独统计）。
     pub completed: i64,
 }
 

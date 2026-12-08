@@ -49,14 +49,16 @@ fn daily_tally_counts_overdue_and_completed() {
     // 结算到 12-03：应结算 12-01（做了）、12-02（没做）
     db::roll_daily_forward(&c, "2026-12-03").unwrap();
     let tally = db::daily_tally(&c).unwrap();
-    assert_eq!(tally.expected, 2, "12-01 与 12-02 两天应做");
-    assert_eq!(tally.overdue, 1, "12-02 未做算 1 次逾期");
-    assert_eq!(tally.completed, 1, "反推已完成 = 2 - 1");
+    let row = tally.iter().find(|r| r.task_id == "ddaily").expect("应含该每日任务");
+    assert_eq!(row.expected, 2, "12-01 与 12-02 两天应做");
+    assert_eq!(row.overdue, 1, "12-02 未做算 1 次逾期");
+    assert_eq!(row.completed, 1, "反推已完成 = 2 - 1");
     // 同一天再结算不应重复累加
     db::roll_daily_forward(&c, "2026-12-03").unwrap();
     let t2 = db::daily_tally(&c).unwrap();
-    assert_eq!(t2.expected, 2);
-    assert_eq!(t2.overdue, 1);
+    let row2 = t2.iter().find(|r| r.task_id == "ddaily").unwrap();
+    assert_eq!(row2.expected, 2);
+    assert_eq!(row2.overdue, 1);
 }
 
 #[test]

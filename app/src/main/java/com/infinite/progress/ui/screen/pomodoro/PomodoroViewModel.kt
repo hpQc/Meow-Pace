@@ -23,6 +23,9 @@ data class PomodoroSettingsUi(
     val autoStartNext: Boolean = false,
     val soundEnabled: Boolean = true,
     val vibrationEnabled: Boolean = true,
+    val ambientEnabled: Boolean = false,
+    val ambientType: String = "rain",
+    val ambientVolume: Int = 40,
 )
 
 fun Settings.toPomodoroSettingsUi() = PomodoroSettingsUi(
@@ -34,6 +37,9 @@ fun Settings.toPomodoroSettingsUi() = PomodoroSettingsUi(
     autoStartNext = pomodoroAutoStartNext,
     soundEnabled = pomodoroSoundEnabled,
     vibrationEnabled = pomodoroVibrationEnabled,
+    ambientEnabled = pomodoroAmbientEnabled,
+    ambientType = pomodoroAmbientType,
+    ambientVolume = pomodoroAmbientVolume,
 )
 
 /**
@@ -96,6 +102,9 @@ class PomodoroViewModel : ViewModel() {
                 autoStartNext = next.autoStartNext,
                 soundEnabled = next.soundEnabled,
                 vibrationEnabled = next.vibrationEnabled,
+                ambientEnabled = next.ambientEnabled,
+                ambientType = next.ambientType,
+                ambientVolume = next.ambientVolume,
             )
             // 未开始的阶段立刻用新时长；运行中的阶段按旧配置跑完
             controller.onConfigChanged()

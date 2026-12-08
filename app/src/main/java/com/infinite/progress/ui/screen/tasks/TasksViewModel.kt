@@ -2,6 +2,7 @@ package com.infinite.progress.ui.screen.tasks
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.infinite.progress.data.model.DailyTaskTally
 import com.infinite.progress.data.model.Task
 import com.infinite.progress.data.model.TaskQuery
 import com.infinite.progress.data.model.TaskStatus
@@ -15,6 +16,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.time.LocalDate
+
+/** 「每日任务」卡片的一行：任务标题 + 已完成 / 逾期。 */
+data class DailyRow(val title: String, val completed: Int, val overdue: Int)
 
 data class TasksUiState(
     /** 长期目标：有起止区间的进行中任务（页面上块）。 */
@@ -40,8 +44,10 @@ data class TasksUiState(
     val top5: List<Top5Event> = List(5) { Top5Event(it) },
     /** 以凌晨 4 点为界：4 点前仍算「今天」，TOP5 到次日 4 点才转换。 */
     val top5Date: String = DateUtils.tomorrow(),
-    /** 每日任务累计统计：逾期 / 已完成（=应完成-逾期 反推）。 */
-    val dailyTally: com.infinite.progress.data.model.DailyTally = com.infinite.progress.data.model.DailyTally(),
+    /** 每个每日任务的逐任务统计（taskId → expected/overdue/completed）。 */
+    val dailyTally: List<DailyTaskTally> = emptyList(),
+    /** 结合任务标题后的「每日任务」展示行（逐任务：标题 + 已完成/逾期）。 */
+    val dailyRows: List<DailyRow> = emptyList(),
 ) {
     fun all(): List<Task> = longTerm + daily + today + overdue + future + completed + archived + abandoned
     fun byId(id: String?): Task? = rangeResult?.firstOrNull { it.id == id }
@@ -70,6 +76,9 @@ class TasksViewModel : ViewModel() {
                 _ui.update { state ->
                     val groups = groupActiveTasks(all, today)
                     val manualOrder = compareBy<Task> { it.sort }.thenByDescending { it.createdAt }
+                    val titles = all
+                        .filter { it.daily && it.linkedPrevId == null }
+                        .associate { it.id to it.title }
                     state.copy(
                         longTerm = groups.longTerm,
                         daily = groups.daily,
@@ -80,6 +89,9 @@ class TasksViewModel : ViewModel() {
                         completed = all.filter { it.status == TaskStatus.COMPLETED }.sortedWith(manualOrder),
                         archived = all.filter { it.status == TaskStatus.ARCHIVED },
                         abandoned = all.filter { it.status == TaskStatus.ABANDONED },
+                        dailyRows = state.dailyTally.map { r ->
+                            DailyRow(titles[r.taskId] ?: r.taskId, r.completed, r.overdue)
+                        },
                     )
                 }
             }
@@ -88,10 +100,18 @@ class TasksViewModel : ViewModel() {
 
     fun save(task: Task) = viewModelScope.launch { repo.create(task); loadTally() }
 
-    /** 每日任务汇总（逾期/已完成）刷新。 */
+    /** 每日任务逐任务统计刷新（Rust 结算后返回每个每日任务的 expected/overdue/completed）。 */
     private fun loadTally() = viewModelScope.launch {
-        val t = runCatching { repo.dailyTally() }.getOrDefault(com.infinite.progress.data.model.DailyTally())
-        _ui.update { it.copy(dailyTally = t) }
+        val list = runCatching { repo.dailyTally() }.getOrDefault(emptyList())
+        _ui.update { state ->
+            val titles = repo.allTasks.value
+                .filter { it.daily && it.linkedPrevId == null }
+                .associate { it.id to it.title }
+            state.copy(
+                dailyTally = list,
+                dailyRows = list.map { DailyRow(titles[it.taskId] ?: it.taskId, it.completed, it.overdue) },
+            )
+        }
     }
 
     /** 语音/文本解析出来的批量建任务。 */

@@ -177,6 +177,15 @@ data class DailyTally(
     val completed: Int = 0,
 )
 
+/** 单个原始每日任务的逐任务统计（Rust v14 起用；completed = expected - overdue 反推）。 */
+@Serializable
+data class DailyTaskTally(
+    val taskId: String = "",
+    val expected: Int = 0,
+    val overdue: Int = 0,
+    val completed: Int = 0,
+)
+
 @Serializable
 data class StatsOverview(    val todayCompleted: Int = 0,
     val monthActiveDays: Int = 0,

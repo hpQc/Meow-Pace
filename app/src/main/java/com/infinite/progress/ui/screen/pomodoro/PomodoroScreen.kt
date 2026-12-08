@@ -6,12 +6,15 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -39,6 +42,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -67,10 +71,19 @@ import com.infinite.progress.ui.icons.AppIcons
 import com.infinite.progress.ui.theme.BigNumberStyle
 import kotlin.math.cos
 import kotlin.math.sin
+import java.time.LocalDate
 
 private const val MINUTE_MS = 60_000L
 
 private val INTERRUPT_REASONS = listOf("临时事务", "他人打扰", "接听电话", "身体/环境", "主动分心", "其他")
+
+private val AMBIENT_TYPES = listOf("rain", "waves", "fan")
+
+private fun ambientLabel(type: String): String = when (type) {
+    "waves" -> "海浪"
+    "fan" -> "风扇"
+    else -> "雨声"
+}
 
 private fun formatClock(ms: Long): String {
     val totalSeconds = (ms / 1000).coerceAtLeast(0)
@@ -116,6 +129,7 @@ fun PomodoroScreen(onBack: () -> Unit) {
     var showSettings by remember { mutableStateOf(false) }
     var showInterrupt by remember { mutableStateOf(false) }
     var showRecords by remember { mutableStateOf(false) }
+    var showStats by remember { mutableStateOf(false) }
     var resetRequest by remember { mutableStateOf(false) }
     var confirmAction by remember { mutableStateOf<ConfirmKind?>(null) }
 
@@ -145,6 +159,15 @@ fun PomodoroScreen(onBack: () -> Unit) {
     val color = phaseColor(session.phase)
     val today = remember(records) { PomodoroStats.today(records, System.currentTimeMillis()) }
     val totalMs = session.durationMs
+
+    // 专注背景音：只在「专注 RUNNING + 开关打开 + 音量>0」时响，暂停/休息/离开页面自动停。
+    val ambientPlaying = settings.ambientEnabled && settings.ambientVolume > 0 &&
+        session.status == PomodoroStatus.RUNNING && session.phase == PomodoroPhase.FOCUS
+    LaunchedEffect(ambientPlaying, settings.ambientType, settings.ambientVolume) {
+        if (ambientPlaying) PomodoroAmbient.play(settings.ambientType, settings.ambientVolume)
+        else PomodoroAmbient.stop()
+    }
+    DisposableEffect(Unit) { onDispose { PomodoroAmbient.stop() } }
 
     Scaffold(
         topBar = {
@@ -242,6 +265,7 @@ fun PomodoroScreen(onBack: () -> Unit) {
                 streak = streak,
                 goal = settings.dailyGoal,
                 onOpenRecords = { showRecords = true },
+                onOpenStats = { showStats = true },
             )
         }
     }
@@ -271,9 +295,15 @@ fun PomodoroScreen(onBack: () -> Unit) {
 
     if (showInterrupt) {
         InterruptDialog(
+            allowBreak = session.phase == PomodoroPhase.FOCUS,
             onDismiss = { showInterrupt = false },
-            onConfirm = { reason, note ->
+            onConfirm = { reason, note, action ->
                 vm.interrupt(reason, note)
+                when (action) {
+                    InterruptAction.CONTINUE -> vm.resume()
+                    InterruptAction.TO_BREAK -> vm.convertToBreak()
+                    InterruptAction.END -> vm.finish()
+                }
                 showInterrupt = false
             },
         )
@@ -281,6 +311,10 @@ fun PomodoroScreen(onBack: () -> Unit) {
 
     if (showRecords) {
         RecordsDialog(records = records, onDismiss = { showRecords = false })
+    }
+
+    if (showStats) {
+        StatsDialog(records = records, onDismiss = { showStats = false })
     }
 
     if (resetRequest) {
@@ -346,6 +380,9 @@ fun PomodoroScreen(onBack: () -> Unit) {
 }
 
 private enum class ConfirmKind { FINISH, SKIP }
+
+/** 记录打断后的三个去向（第一版 3.3：继续专注 / 转为休息 / 结束本次专注）。 */
+private enum class InterruptAction { CONTINUE, TO_BREAK, END }
 
 private fun nextStepHint(session: PomodoroSession, snapshot: PomodoroSnapshot): String {
     val cfg = snapshot.config
@@ -493,7 +530,13 @@ private fun SecondaryControls(
 }
 
 @Composable
-private fun TodayCard(today: PomodoroStats.Day, streak: Int, goal: Int, onOpenRecords: () -> Unit) {
+private fun TodayCard(
+    today: PomodoroStats.Day,
+    streak: Int,
+    goal: Int,
+    onOpenRecords: () -> Unit,
+    onOpenStats: () -> Unit,
+) {
     Card(
         shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
@@ -517,13 +560,14 @@ private fun TodayCard(today: PomodoroStats.Day, streak: Int, goal: Int, onOpenRe
                 modifier = Modifier.fillMaxWidth(),
             )
             Spacer(Modifier.height(8.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(
-                    "每日目标 $goal 个 · 已完成 ${today.focusCount} · 连续 $streak 天",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            Text(
+                "每日目标 $goal 个 · 已完成 ${today.focusCount} · 连续 $streak 天",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 TextButton(onClick = onOpenRecords) { Text("查看记录") }
+                TextButton(onClick = onOpenStats) { Text("统计") }
             }
         }
     }
@@ -579,24 +623,32 @@ private fun TaskPickerDialog(
 }
 
 @Composable
-private fun InterruptDialog(onDismiss: () -> Unit, onConfirm: (String?, String?) -> Unit) {
-    var reason by remember { mutableStateOf<String?>(null) }
+private fun InterruptDialog(
+    allowBreak: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: (String?, String?, InterruptAction) -> Unit,
+) {
+    var reasons by remember { mutableStateOf(setOf<String>()) }
     var note by remember { mutableStateOf("") }
+    fun reasonText(): String? = reasons.joinToString("、").ifBlank { null }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("记录打断") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 Text(
-                    "计时会暂停，打断时长不计入有效专注。记录后可以继续、结束或转为休息。",
+                    "计时会暂停，打断时长不计入有效专注。记录后选一个去向。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     INTERRUPT_REASONS.take(3).forEach { item ->
                         FilterChip(
-                            selected = reason == item,
-                            onClick = { reason = if (reason == item) null else item },
+                            selected = item in reasons,
+                            onClick = { reasons = if (item in reasons) reasons - item else reasons + item },
                             label = { Text(item, style = MaterialTheme.typography.labelSmall) },
                         )
                     }
@@ -604,8 +656,8 @@ private fun InterruptDialog(onDismiss: () -> Unit, onConfirm: (String?, String?)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     INTERRUPT_REASONS.drop(3).forEach { item ->
                         FilterChip(
-                            selected = reason == item,
-                            onClick = { reason = if (reason == item) null else item },
+                            selected = item in reasons,
+                            onClick = { reasons = if (item in reasons) reasons - item else reasons + item },
                             label = { Text(item, style = MaterialTheme.typography.labelSmall) },
                         )
                     }
@@ -616,12 +668,23 @@ private fun InterruptDialog(onDismiss: () -> Unit, onConfirm: (String?, String?)
                     label = { Text("备注（可选）") },
                     singleLine = true,
                 )
+                Button(
+                    onClick = { onConfirm(reasonText(), note.ifBlank { null }, InterruptAction.CONTINUE) },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("记录并继续专注") }
+                if (allowBreak) {
+                    OutlinedButton(
+                        onClick = { onConfirm(reasonText(), note.ifBlank { null }, InterruptAction.TO_BREAK) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("记录并转为休息") }
+                }
+                OutlinedButton(
+                    onClick = { onConfirm(reasonText(), note.ifBlank { null }, InterruptAction.END) },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("记录并结束本次专注") }
             }
         },
-        confirmButton = {
-            TextButton(onClick = { onConfirm(reason, note.ifBlank { null }) }) { Text("记录并暂停") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("取消") } },
     )
 }
 
@@ -645,6 +708,26 @@ private fun SettingsDialog(
                 SwitchRow("自动开始下一阶段", draft.autoStartNext) { draft = draft.copy(autoStartNext = it) }
                 SwitchRow("声音提醒", draft.soundEnabled) { draft = draft.copy(soundEnabled = it) }
                 SwitchRow("振动提醒", draft.vibrationEnabled) { draft = draft.copy(vibrationEnabled = it) }
+                SwitchRow("专注背景音", draft.ambientEnabled) { draft = draft.copy(ambientEnabled = it) }
+                if (draft.ambientEnabled) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        AMBIENT_TYPES.forEach { type ->
+                            FilterChip(
+                                selected = draft.ambientType == type,
+                                onClick = { draft = draft.copy(ambientType = type) },
+                                label = { Text(ambientLabel(type), style = MaterialTheme.typography.labelSmall) },
+                            )
+                        }
+                    }
+                    StepperRow("背景音音量", draft.ambientVolume, "%", 0, 100, step = 10) {
+                        draft = draft.copy(ambientVolume = it)
+                    }
+                    Text(
+                        "只在专注进行中播放，暂停自动停；与提醒音分开控制。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 Text(
                     "运行中的阶段沿用开始时的时长，改动从下一阶段生效。",
                     style = MaterialTheme.typography.bodySmall,
@@ -665,6 +748,7 @@ private fun StepperRow(
     unit: String,
     min: Int,
     max: Int,
+    step: Int = 1,
     onChange: (Int) -> Unit,
 ) {
     Row(
@@ -674,11 +758,11 @@ private fun StepperRow(
     ) {
         Text(label, style = MaterialTheme.typography.bodyMedium)
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { onChange((value - 1).coerceAtLeast(min)) }) {
+            IconButton(onClick = { onChange((value - step).coerceAtLeast(min)) }) {
                 Icon(AppIcons.Remove, contentDescription = "减少$label", modifier = Modifier.size(18.dp))
             }
             Text("$value $unit", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 4.dp))
-            IconButton(onClick = { onChange((value + 1).coerceAtMost(max)) }) {
+            IconButton(onClick = { onChange((value + step).coerceAtMost(max)) }) {
                 Icon(AppIcons.Add, contentDescription = "增加$label", modifier = Modifier.size(18.dp))
             }
         }
@@ -698,33 +782,238 @@ private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Un
 }
 
 @Composable
+private fun PeriodChips(period: PomodoroStats.Period, onSelect: (PomodoroStats.Period) -> Unit) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        PomodoroStats.Period.entries.forEach { p ->
+            FilterChip(
+                selected = period == p,
+                onClick = { onSelect(p) },
+                label = { Text(p.label, style = MaterialTheme.typography.labelSmall) },
+            )
+        }
+    }
+}
+
+@Composable
 private fun RecordsDialog(records: List<PomodoroRecord>, onDismiss: () -> Unit) {
+    var period by remember { mutableStateOf(PomodoroStats.Period.TODAY) }
+    var selected by remember { mutableStateOf<PomodoroRecord?>(null) }
+    val now = remember { System.currentTimeMillis() }
+    val filtered = remember(records, period) { PomodoroStats.inPeriod(records, period, now) }
+    val groups = remember(filtered) {
+        filtered.groupBy { PomodoroStats.dateOf(it.startedAt) }
+            .toSortedMap(compareByDescending<LocalDate> { it })
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("专注记录") },
         text = {
-            if (records.isEmpty()) {
-                Text("还没有记录，先专注一次吧。", style = MaterialTheme.typography.bodyMedium)
-            } else {
-                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    records.take(30).forEach { record ->
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                PeriodChips(period) { period = it }
+                if (filtered.isEmpty()) {
+                    Text(
+                        "这段时间还没有记录。",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    groups.forEach { (date, dayRecords) ->
+                        val day = PomodoroStats.forDate(records, date)
+                        Text(
+                            "${date.monthValue}月${date.dayOfMonth}日 · ${day.focusCount} 个 · ${day.focusMs / MINUTE_MS} 分钟",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        dayRecords.forEach { record -> RecordRow(record) { selected = record } }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
+    )
+    selected?.let { record -> RecordDetailDialog(record) { selected = null } }
+}
+
+@Composable
+private fun RecordRow(record: PomodoroRecord, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 4.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                record.taskTitle ?: "自由专注",
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                "${PomodoroStats.clockOf(record.startedAt)} · ${phaseLabel(record.phase)} · ${resultLabel(record.result)}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Text("${record.effectiveMs / MINUTE_MS} 分钟", style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+@Composable
+private fun DetailRow(name: String, value: String) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(name, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+private fun RecordDetailDialog(record: PomodoroRecord, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("这一段专注") },
+        text = {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                DetailRow("阶段", phaseLabel(record.phase))
+                DetailRow("结果", resultLabel(record.result))
+                DetailRow("任务", record.taskTitle ?: "自由专注")
+                DetailRow("开始", "${PomodoroStats.dayLabel(record.startedAt)} ${PomodoroStats.clockOf(record.startedAt)}")
+                DetailRow("结束", PomodoroStats.clockOf(record.endedAt))
+                DetailRow("计划时长", "${record.plannedMs / MINUTE_MS} 分钟")
+                DetailRow("有效时长", "${record.effectiveMs / MINUTE_MS} 分钟")
+                if (record.interruptionCount > 0) {
+                    DetailRow("打断", "${record.interruptionCount} 次 · ${record.interruptionMs / MINUTE_MS} 分钟")
+                    record.interruptions.forEach { item ->
+                        val minutes = item.endedAt?.let { (it - item.startedAt) / MINUTE_MS }
+                        DetailRow(item.reason ?: "未填原因", minutes?.let { "$it 分钟" } ?: "未结束")
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
+    )
+}
+
+@Composable
+private fun StatBox(value: String, label: String, modifier: Modifier = Modifier) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        modifier = modifier,
+    ) {
+        Column(Modifier.padding(10.dp)) {
+            Text(value, style = MaterialTheme.typography.headlineSmall)
+            Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun TrendBars(days: List<Pair<LocalDate, PomodoroStats.Day>>) {
+    val peak = (days.maxOfOrNull { it.second.focusMs } ?: 0L).coerceAtLeast(1L)
+    val barColor = MaterialTheme.colorScheme.primary
+    Row(
+        Modifier.fillMaxWidth().height(96.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.Bottom,
+    ) {
+        days.forEach { (date, day) ->
+            val ratio = (day.focusMs.toFloat() / peak).coerceIn(0f, 1f)
+            val barHeight = if (day.focusMs == 0L) 2.dp else (6f + ratio * 66f).dp
+            Column(
+                Modifier.weight(1f).fillMaxHeight(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Bottom,
+            ) {
+                Box(Modifier.fillMaxWidth().height(barHeight).background(barColor, RoundedCornerShape(2.dp)))
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    "${date.dayOfMonth}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CalendarHeat(days: List<Pair<LocalDate, PomodoroStats.Day>>) {
+    val peak = (days.maxOfOrNull { it.second.focusCount } ?: 0).coerceAtLeast(1)
+    val base = MaterialTheme.colorScheme.primary
+    val empty = MaterialTheme.colorScheme.surfaceVariant
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        days.chunked(7).forEach { week ->
+            Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                week.forEach { (_, day) ->
+                    val level = if (day.focusCount == 0) 0 else ((day.focusCount * 4 + peak - 1) / peak).coerceIn(1, 4)
+                    val color = if (level == 0) empty else base.copy(alpha = 0.15f + level * 0.2f)
+                    Box(Modifier.size(14.dp).background(color, RoundedCornerShape(3.dp)))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatsDialog(records: List<PomodoroRecord>, onDismiss: () -> Unit) {
+    var period by remember { mutableStateOf(PomodoroStats.Period.TODAY) }
+    val now = remember { System.currentTimeMillis() }
+    val summary = remember(records, period) { PomodoroStats.summarize(records, period, now) }
+    val trend = remember(records) { PomodoroStats.lastDays(records, 7, now) }
+    val calendar = remember(records) { PomodoroStats.lastDays(records, 35, now) }
+    val shares = remember(records, period) { PomodoroStats.byTask(records, period, now) }
+    val calendarTotal = calendar.sumOf { it.second.focusCount }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("专注统计") },
+        text = {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                PeriodChips(period) { period = it }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StatBox("${summary.focusCount}", "完成番茄", Modifier.weight(1f))
+                    StatBox("${summary.focusMs / MINUTE_MS}", "有效专注 · 分钟", Modifier.weight(1f))
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StatBox("${(summary.completionRate * 100).toInt()}%", "完成率 · 尝试 ${summary.attempts} 次", Modifier.weight(1f))
+                    StatBox("${summary.interruptionCount}", "打断次数", Modifier.weight(1f))
+                }
+                Text("近 7 天", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                TrendBars(trend)
+                Text(
+                    "专注日历 · 近 5 周 共 $calendarTotal 个",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                CalendarHeat(calendar)
+                Text("按任务", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (shares.isEmpty()) {
+                    Text(
+                        "这段时间还没有专注投入。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    shares.take(6).forEach { share ->
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    record.taskTitle ?: "自由专注",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    "${PomodoroStats.dateOf(record.startedAt)} · ${phaseLabel(record.phase)} · ${resultLabel(record.result)}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
                             Text(
-                                "${record.effectiveMs / MINUTE_MS} 分钟",
-                                style = MaterialTheme.typography.bodyMedium,
+                                share.label,
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                "${share.focusMs / MINUTE_MS} 分钟 · ${share.focusCount} 个",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }

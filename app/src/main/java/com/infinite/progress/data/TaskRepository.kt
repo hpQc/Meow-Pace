@@ -1,6 +1,7 @@
 package com.infinite.progress.data
 
 import com.infinite.progress.data.model.DayActivity
+import com.infinite.progress.data.model.DailyTaskTally
 import com.infinite.progress.data.model.Page
 import com.infinite.progress.data.model.StatsOverview
 import com.infinite.progress.data.model.Task
@@ -44,8 +45,8 @@ interface TaskRepository {
     suspend fun reorder(orderedIds: List<String>)
     suspend fun getById(id: String): Task?
     suspend fun statsOverview(): StatsOverview
-    /** 每日任务累计统计（应做/逾期/已完成=反推）。 */
-    suspend fun dailyTally(): com.infinite.progress.data.model.DailyTally
+    /** 每日任务逐任务统计：每个原始每日任务一行（应做/逾期/已完成=反推）。 */
+    suspend fun dailyTally(): List<DailyTaskTally>
     suspend fun heatmap(year: Int): List<DayActivity>
     /** 每日必做任务滚到今天（每次读取前调用，跨天自动出现）。 */
     suspend fun rollDaily()
@@ -119,14 +120,14 @@ class RustTaskRepository(
             .getOrDefault(StatsOverview())
     }
 
-    override suspend fun dailyTally(): com.infinite.progress.data.model.DailyTally =
+    override suspend fun dailyTally(): List<DailyTaskTally> =
         withContext(Dispatchers.IO) {
-            if (!NativeBridge.available) return@withContext com.infinite.progress.data.model.DailyTally()
+            if (!NativeBridge.available) return@withContext emptyList()
             runCatching {
-                json.decodeFromString<com.infinite.progress.data.model.DailyTally>(
+                json.decodeFromString<List<DailyTaskTally>>(
                     NativeBridge.dailyTally(DateUtils.nowMillis()),
                 )
-            }.getOrDefault(com.infinite.progress.data.model.DailyTally())
+            }.getOrDefault(emptyList())
         }
 
     override suspend fun heatmap(year: Int): List<DayActivity> = withContext(Dispatchers.IO) {

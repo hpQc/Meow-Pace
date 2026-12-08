@@ -267,25 +267,22 @@ pub extern "system" fn Java_com_infinite_progress_rust_NativeBridge_rollDailyFor
     });
 }
 
-/// 每日任务累计统计（先结算到昨天，再读 expected/overdue/completed）。
+/// 每日任务逐任务统计（先结算到昨天，再把 Vec<DailyTaskTally> 序列化成 JSON 数组返回）。
 #[no_mangle]
 pub extern "system" fn Java_com_infinite_progress_rust_NativeBridge_dailyTally(
     mut env: JNIEnv,
     _class: JClass,
     now_millis: jlong,
 ) -> jstring {
-    let out = guard(
-        "{\"expected\":0,\"overdue\":0,\"completed\":0}".to_string(),
-        || {
-            let today = db::local_date_from_millis(now_millis);
-            with_conn(|c| {
-                let _ = db::settle_daily(c, &today);
-                db::daily_tally(c).unwrap_or_default()
-            })
-            .map(|t| serde_json::to_string(&t).unwrap_or_else(|_| "{}".into()))
-            .unwrap_or_else(|| "{}".into())
-        },
-    );
+    let out = guard("[]".to_string(), || {
+        let today = db::local_date_from_millis(now_millis);
+        with_conn(|c| {
+            let _ = db::settle_daily(c, &today);
+            db::daily_tally(c).unwrap_or_default()
+        })
+        .map(|v| serde_json::to_string(&v).unwrap_or_else(|_| "[]".into()))
+        .unwrap_or_else(|| "[]".into())
+    });
     ret_str(&mut env, out)
 }
 

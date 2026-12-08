@@ -178,7 +178,7 @@ fun TasksScreen(vm: TasksViewModel = viewModel()) {
                         )
                     }
                 } else {
-                    item { DailySummaryCard(ui.dailyTally) }
+                    item { DailyListCard(ui.dailyRows) }
                     item { TaskGroup("逾期", ui.overdue, vm, onEdit = { editing = it }, onChangeTime = { changingTime = it }) }
                     item { TaskGroup("未来", ui.future, vm, onEdit = { editing = it }, onChangeTime = { changingTime = it }) }
                     item { TaskGroup("已完成", ui.completed, vm, onEdit = { editing = it }, onChangeTime = { changingTime = it }) }
@@ -686,27 +686,40 @@ private fun Top5Row(slot: Int, initial: String, onCommit: (Int, String) -> Unit)
         )
     }
 }
-/** 每日任务汇总：只显示逾期 / 已完成 两个累计数字（逾期不可撤销；已完成=应完成-逾期 反推）。 */
+/** 每日任务：逐个列出每个每日任务，各自显示「已完成 X · 逾期 Y」。 */
 @Composable
-private fun DailySummaryCard(tally: com.infinite.progress.data.model.DailyTally) {
+private fun DailyListCard(rows: List<DailyRow>) {
     CollapsibleSection(
         title = "每日任务",
-        subtitle = "逾期 ${tally.overdue} · 已完成 ${tally.completed}",
-        initiallyExpanded = false,
+        subtitle = if (rows.isEmpty()) null else "共 ${rows.size} 个",
+        initiallyExpanded = true,
     ) {
-        Column(
-            Modifier.fillMaxWidth().padding(vertical = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Text(
-                "逾期 ${tally.overdue} 次（累计，不可撤销）  ·  已完成 ${tally.completed} 次",
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            Text(
-                "今天没做的每日任务会进「今天打卡」打卡；到次日仍没做，记 1 次逾期。已完成＝应完成−逾期。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+        if (rows.isEmpty()) {
+            EmptyHint("还没有每日任务")
+        } else {
+            Column(
+                Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                rows.forEach { row ->
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            row.title,
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            "已完成 ${row.completed} · 逾期 ${row.overdue}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
         }
     }
 }

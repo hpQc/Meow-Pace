@@ -65,6 +65,10 @@ data class Settings(
     val pomodoroAutoStartNext: Boolean = false,
     val pomodoroSoundEnabled: Boolean = true,
     val pomodoroVibrationEnabled: Boolean = true,
+    // 专注背景音（第一版 ambient.js）：现场合成噪声，只在专注进行中播放
+    val pomodoroAmbientEnabled: Boolean = false,
+    val pomodoroAmbientType: String = "rain",
+    val pomodoroAmbientVolume: Int = 40,
     // 留言板登录后的 GitHub 身份（用于首页右上角头像/用户名，避免每次重新请求）
     val githubLogin: String? = null,
     val githubAvatar: String? = null,
@@ -156,6 +160,9 @@ class SettingsRepository(private val context: Context) {
         val POMO_AUTO = booleanPreferencesKey("pomodoro_auto_start_next")
         val POMO_SOUND = booleanPreferencesKey("pomodoro_sound_enabled")
         val POMO_VIB = booleanPreferencesKey("pomodoro_vibration_enabled")
+        val POMO_AMB_ENABLED = booleanPreferencesKey("pomodoro_ambient_enabled")
+        val POMO_AMB_TYPE = stringPreferencesKey("pomodoro_ambient_type")
+        val POMO_AMB_VOL = intPreferencesKey("pomodoro_ambient_volume")
         val GH_LOGIN = stringPreferencesKey("github_login")
         val GH_AVATAR = stringPreferencesKey("github_avatar")
         val GH_NAME = stringPreferencesKey("github_name")
@@ -210,6 +217,9 @@ class SettingsRepository(private val context: Context) {
             pomodoroAutoStartNext = p[K.POMO_AUTO] ?: false,
             pomodoroSoundEnabled = p[K.POMO_SOUND] ?: true,
             pomodoroVibrationEnabled = p[K.POMO_VIB] ?: true,
+            pomodoroAmbientEnabled = p[K.POMO_AMB_ENABLED] ?: false,
+            pomodoroAmbientType = p[K.POMO_AMB_TYPE] ?: "rain",
+            pomodoroAmbientVolume = p[K.POMO_AMB_VOL] ?: 40,
             githubLogin = p[K.GH_LOGIN],
             githubAvatar = p[K.GH_AVATAR],
             githubName = p[K.GH_NAME],
@@ -274,6 +284,9 @@ class SettingsRepository(private val context: Context) {
         autoStartNext: Boolean,
         soundEnabled: Boolean,
         vibrationEnabled: Boolean,
+        ambientEnabled: Boolean,
+        ambientType: String,
+        ambientVolume: Int,
     ) = context.appDataStore.edit { p ->
         p[K.POMO_FOCUS] = focusMinutes.coerceIn(1, 180)
         p[K.POMO_SHORT] = shortBreakMinutes.coerceIn(1, 60)
@@ -283,6 +296,9 @@ class SettingsRepository(private val context: Context) {
         p[K.POMO_AUTO] = autoStartNext
         p[K.POMO_SOUND] = soundEnabled
         p[K.POMO_VIB] = vibrationEnabled
+        p[K.POMO_AMB_ENABLED] = ambientEnabled
+        p[K.POMO_AMB_TYPE] = if (ambientType in listOf("rain", "waves", "fan")) ambientType else "rain"
+        p[K.POMO_AMB_VOL] = ambientVolume.coerceIn(0, 100)
     }
 
     /** 留言板登录后缓存 GitHub 身份（首页右上角展示）。 */
@@ -348,6 +364,9 @@ class SettingsRepository(private val context: Context) {
         p[K.POMO_AUTO] = s.pomodoroAutoStartNext
         p[K.POMO_SOUND] = s.pomodoroSoundEnabled
         p[K.POMO_VIB] = s.pomodoroVibrationEnabled
+        p[K.POMO_AMB_ENABLED] = s.pomodoroAmbientEnabled
+        p[K.POMO_AMB_TYPE] = s.pomodoroAmbientType
+        p[K.POMO_AMB_VOL] = s.pomodoroAmbientVolume
         s.githubLogin?.let { p[K.GH_LOGIN] = it }
         s.githubAvatar?.let { p[K.GH_AVATAR] = it }
         s.githubName?.let { p[K.GH_NAME] = it }
