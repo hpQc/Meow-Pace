@@ -7,6 +7,7 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -42,6 +43,8 @@ fun AppRoot() {
     }
 
     val motion = rememberMotionEnabled(s.motionEnabled)
+    // 应用启动/设置变化时，把瀑布流开关同步到全局可观察状态
+    LaunchedEffect(s.taskWaterfall) { com.infinite.progress.data.TaskViewConfig.waterfall = s.taskWaterfall }
 
     AppTheme(themeMode = s.themeMode, nightMode = s.nightMode, monetEnabled = s.monetEnabled) {
         CompositionLocalProvider(

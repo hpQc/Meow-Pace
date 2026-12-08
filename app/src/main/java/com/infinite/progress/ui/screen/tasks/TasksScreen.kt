@@ -99,10 +99,8 @@ import java.util.UUID
 @Composable
 fun TasksScreen(vm: TasksViewModel = viewModel()) {
     val ui by vm.ui.collectAsStateWithLifecycle()
-    // 直接采集设置里的瀑布流开关（避免经 ViewModel 缓存导致不生效）
-    val appSettings by com.infinite.progress.di.ServiceLocator.settingsRepository.settings
-        .collectAsStateWithLifecycle(initialValue = null)
-    val waterfallMode = appSettings?.taskWaterfall == true
+    // 直接读全局可观察的瀑布流开关（Compose 观察 mutableState，一拨即变）
+    val waterfallMode = com.infinite.progress.data.TaskViewConfig.waterfall
     val wide = LocalWindowWidthClass.current == WidthClass.Expanded
     var creating by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<Task?>(null) }

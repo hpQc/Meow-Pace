@@ -258,7 +258,7 @@ private fun TaskLayoutGroup(s: Settings, vm: SettingsViewModel) {
             label = "任务用瀑布流",
             subtitle = "开启后，打卡待办与首页今日待办的任务横条卡片改为两列瀑布流；关闭恢复原横条",
             checked = s.taskWaterfall,
-            onChange = vm::setTaskWaterfall,
+            onChange = { v -> com.infinite.progress.data.TaskViewConfig.waterfall = v; vm.setTaskWaterfall(v) },
         )
     }
 }
