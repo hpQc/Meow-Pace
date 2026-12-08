@@ -892,47 +892,33 @@ private fun TodayWaterfallCard(
         onAnimStart = onAnimStart,
     ) { trigger ->
         Surface(
-            shape = RoundedCornerShape(20.dp),
+            shape = RoundedCornerShape(14.dp),
             color = MaterialTheme.colorScheme.surfaceVariant,
             modifier = modifier.fillMaxWidth(),
         ) {
-            Column(
+            Row(
                 Modifier
                     .fillMaxWidth()
                     .clickable { detail = true }
-                    .padding(12.dp)
+                    .padding(horizontal = 10.dp, vertical = 8.dp)
                     .semantics(mergeDescendants = true) { contentDescription = buildTaskSemantics(task) },
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    PriorityDot(task.priority)
-                    Spacer(Modifier.width(8.dp))
-                    if (task.daily) {
-                        DailyBadge()
-                        Spacer(Modifier.width(6.dp))
-                    }
-                    Text(
-                        task.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
+                PriorityDot(task.priority)
+                Spacer(Modifier.width(6.dp))
+                if (task.daily) {
+                    DailyBadge()
+                    Spacer(Modifier.width(4.dp))
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        task.planDate,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f),
-                    )
-                    FilledTonalIconButton(onClick = trigger, modifier = Modifier.size(40.dp)) {
-                        Icon(
-                            AppIcons.CheckCircle,
-                            contentDescription = "完成任务：${task.title}",
-                            tint = MaterialTheme.colorScheme.primary,
-                        )
-                    }
+                Text(
+                    task.title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                FilledTonalIconButton(onClick = trigger, modifier = Modifier.size(32.dp)) {
+                    Icon(AppIcons.CheckCircle, contentDescription = "完成任务：${task.title}", tint = MaterialTheme.colorScheme.primary)
                 }
             }
         }

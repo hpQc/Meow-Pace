@@ -957,7 +957,7 @@ private fun WaterfallTaskCard(
         onFinished = { vm.complete(task.id) },
     ) { trigger ->
         Surface(
-            shape = RoundedCornerShape(20.dp),
+            shape = RoundedCornerShape(14.dp),
             color = MaterialTheme.colorScheme.surfaceVariant,
             modifier = modifier.fillMaxWidth(),
         ) {
@@ -965,22 +965,22 @@ private fun WaterfallTaskCard(
                 Modifier
                     .fillMaxWidth()
                     .clickable { detail = true }
-                    .padding(12.dp)
+                    .padding(horizontal = 10.dp, vertical = 8.dp)
                     .semantics(mergeDescendants = true) { contentDescription = buildTaskSemantics(task) },
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     PriorityDot(task.priority)
-                    Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.width(6.dp))
                     Text(
                         task.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 2,
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
                     Box {
-                        IconButton(onClick = { menu = true }, modifier = Modifier.size(32.dp)) {
+                        IconButton(onClick = { menu = true }, modifier = Modifier.size(28.dp)) {
                             Icon(AppIcons.MoreVert, contentDescription = "更多操作：${task.title}")
                         }
                         TaskActionsMenu(menu, { menu = false }, task, vm, onEdit, onChangeTime)
@@ -989,24 +989,22 @@ private fun WaterfallTaskCard(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (task.daily) {
                         DailyBadge()
-                        Spacer(Modifier.width(6.dp))
+                        Spacer(Modifier.width(4.dp))
                     }
                     Text(
-                        "${task.planDate} · ${taskRowLabel(task)}",
+                        taskRowLabel(task),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Spacer(Modifier.weight(1f))
                     if (task.status == TaskStatus.COMPLETED || doneDaily) {
-                        TextButton(onClick = { vm.requestUndo(task.id) }) { Text("撤销") }
-                    }
-                    if ((task.status == TaskStatus.ACTIVE && !doneDaily) || task.status == TaskStatus.ARCHIVED) {
-                        FilledTonalIconButton(onClick = trigger, modifier = Modifier.size(40.dp)) {
+                        TextButton(onClick = { vm.requestUndo(task.id) }) {
+                            Text("撤销", style = MaterialTheme.typography.bodySmall)
+                        }
+                    } else if ((task.status == TaskStatus.ACTIVE && !doneDaily) || task.status == TaskStatus.ARCHIVED) {
+                        IconButton(onClick = trigger, modifier = Modifier.size(32.dp)) {
                             Icon(AppIcons.CheckCircle, contentDescription = "打卡完成：${task.title}", tint = MaterialTheme.colorScheme.primary)
                         }
                     }
