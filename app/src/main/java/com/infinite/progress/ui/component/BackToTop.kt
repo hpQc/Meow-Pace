@@ -7,6 +7,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 
 /**
  * 回顶事件总线：底栏「双击当前 Tab 图标」时触发，当前页面监听后把自己的列表平滑滚到顶部。
@@ -25,8 +27,13 @@ object ScrollToTopBus {
 @Composable
 fun ScrollToTopEffect(listState: LazyListState) {
     val tick by ScrollToTopBus.tick
+    // 只响应「组合之后新发生」的事件：首帧若已有旧的 tick，说明是上次双击残留，
+    // 此时（比如预测返回预览从中间位置复现页面）不应把列表又弹回顶部。
+    var handled by remember { mutableLongStateOf(tick) }
     LaunchedEffect(tick) {
-        if (tick != 0L && (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0)) {
+        if (tick == handled) return@LaunchedEffect
+        handled = tick
+        if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
             listState.animateScrollToItem(0)
         }
     }
@@ -36,8 +43,11 @@ fun ScrollToTopEffect(listState: LazyListState) {
 @Composable
 fun ScrollToTopEffect(scrollState: ScrollState) {
     val tick by ScrollToTopBus.tick
+    var handled by remember { mutableLongStateOf(tick) }
     LaunchedEffect(tick) {
-        if (tick != 0L && scrollState.value > 0) {
+        if (tick == handled) return@LaunchedEffect
+        handled = tick
+        if (scrollState.value > 0) {
             scrollState.animateScrollTo(0)
         }
     }

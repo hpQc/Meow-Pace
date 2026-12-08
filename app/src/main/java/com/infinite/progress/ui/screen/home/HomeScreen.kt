@@ -35,8 +35,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -95,6 +93,9 @@ import com.infinite.progress.ui.component.TaskDetailDialog
 import com.infinite.progress.ui.component.SectionScaffold
 import com.infinite.progress.ui.component.buildTaskSemantics
 import com.infinite.progress.ui.icons.AppIcons
+import com.infinite.progress.ui.nav.Routes
+import com.infinite.progress.ui.nav.rememberTabLazyState
+import com.infinite.progress.ui.nav.rememberTabScrollState
 import com.infinite.progress.ui.theme.LocalMotionEnabled
 import java.time.LocalDate
 
@@ -118,9 +119,9 @@ fun HomeScreen(
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 840.dp
-        val homeListState = rememberLazyListState()
+        val homeListState = rememberTabLazyState(Routes.HOME)
         if (wide) {
-            val wideScroll = rememberScrollState()
+            val wideScroll = rememberTabScrollState(Routes.HOME)
             ScrollToTopEffect(wideScroll)
             PullRefreshContainer(
                 refreshing = ui.refreshing,

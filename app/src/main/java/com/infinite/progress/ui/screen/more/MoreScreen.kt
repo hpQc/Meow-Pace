@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import com.infinite.progress.ui.icons.AppIcons
 import com.infinite.progress.ui.component.ScrollToTopEffect
 import com.infinite.progress.ui.nav.Routes
+import com.infinite.progress.ui.nav.rememberTabLazyState
 
 private data class MoreEntry(
     val id: String,
@@ -52,7 +53,7 @@ private val MoreEntries = listOf(
 /** Tab4「更多」= 功能入口列表（06 §1），非内容页。 */
 @Composable
 fun MoreScreen(onOpen: (String) -> Unit) {
-    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val listState = rememberTabLazyState(Routes.MORE)
     ScrollToTopEffect(listState)
     Box(Modifier.fillMaxSize()) {
     LazyColumn(

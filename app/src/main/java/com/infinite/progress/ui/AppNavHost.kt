@@ -62,6 +62,7 @@ import com.infinite.progress.BuildConfig
 import com.infinite.progress.ui.component.ScrollToTopBus
 import com.infinite.progress.ui.icons.AppIcons
 import com.infinite.progress.ui.nav.FloatingCapsuleBar
+import com.infinite.progress.ui.nav.LocalScrollPreview
 import com.infinite.progress.ui.nav.LocalWindowWidthClass
 import com.infinite.progress.ui.nav.NavItem
 import com.infinite.progress.ui.nav.Routes
@@ -310,6 +311,7 @@ fun AppNavHost(nav: NavHostController) {
                         CompositionLocalProvider(
                             LocalViewModelStoreOwner provides a1Entry,
                             LocalLifecycleOwner provides a1Entry,
+                            LocalScrollPreview provides true,
                         ) { TabContent(a1Route, nav) }
                     }
                 }
@@ -356,6 +358,7 @@ fun AppNavHost(nav: NavHostController) {
                         CompositionLocalProvider(
                             LocalViewModelStoreOwner provides a1Entry,
                             LocalLifecycleOwner provides a1Entry,
+                            LocalScrollPreview provides true,
                         ) { TabContent(a1Route, nav) }
                     }
                 }

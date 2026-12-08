@@ -2,6 +2,7 @@
 
 package com.infinite.progress.ui.screen.tasks
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -82,7 +83,9 @@ import com.infinite.progress.ui.component.buildTaskSemantics
 import com.infinite.progress.ui.component.statusLabel
 import com.infinite.progress.ui.icons.AppIcons
 import com.infinite.progress.ui.nav.LocalWindowWidthClass
+import com.infinite.progress.ui.nav.Routes
 import com.infinite.progress.ui.nav.WidthClass
+import com.infinite.progress.ui.nav.rememberTabLazyState
 import com.infinite.progress.util.DateUtils
 import java.time.Instant
 import java.time.LocalDate
@@ -102,7 +105,7 @@ fun TasksScreen(vm: TasksViewModel = viewModel()) {
     var changingTime by remember { mutableStateOf<Task?>(null) }
     var quickAdd by remember { mutableStateOf(false) }
 
-    val tasksListState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val tasksListState = rememberTabLazyState(Routes.TASKS)
     ScrollToTopEffect(tasksListState)
     val list: @Composable () -> Unit = {
         Scaffold(
@@ -369,8 +372,12 @@ private fun RangeResultGroup(
         } else if (waterfall) {
             WaterfallTaskGrid(tasks, vm, onEdit = { onEdit(it) }, onChangeTime = { onChangeTime(it) })
         } else {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                tasks.forEach { t -> TaskRow(task = t, vm = vm, onEdit = { onEdit(t) }, onChangeTime = { onChangeTime(t) }) }
+            Column(Modifier.fillMaxWidth().animateContentSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                tasks.forEach { t ->
+                    key(t.id) {
+                        TaskRow(task = t, vm = vm, onEdit = { onEdit(t) }, onChangeTime = { onChangeTime(t) })
+                    }
+                }
             }
         }
     }
@@ -567,18 +574,22 @@ private fun CheckInSection(
             )
         }
         Spacer(Modifier.height(8.dp))
-        if (tasks.isEmpty()) {
-            EmptyHint("今天没有打卡任务喵，加一个或设个长期目标吧")
-        } else if (waterfall) {
-            // 瀑布流模式不启用长按拖动排序（横条模式下仍可拖动）
-            WaterfallTaskGrid(tasks, vm, onEdit = { onEdit(it) }, onChangeTime = { onChangeTime(it) })
-        } else {
-            ReorderableColumn(
-                items = tasks,
-                keyOf = { it.id },
-                onOrderChange = { ids -> vm.reorder(ids) },
-            ) { t ->
-                TaskRow(task = t, vm = vm, onEdit = { onEdit(t) }, onChangeTime = { onChangeTime(t) })
+        // 完成动效先淡出成透明但保留尺寸，真正落库移除时用 animateContentSize 平滑收拢，
+        // 避免列表“抽一下”或底层行被复用到已淡出的状态而留下空白行。
+        Column(Modifier.fillMaxWidth().animateContentSize()) {
+            if (tasks.isEmpty()) {
+                EmptyHint("今天没有打卡任务喵，加一个或设个长期目标吧")
+            } else if (waterfall) {
+                // 瀑布流模式不启用长按拖动排序（横条模式下仍可拖动）
+                WaterfallTaskGrid(tasks, vm, onEdit = { onEdit(it) }, onChangeTime = { onChangeTime(it) })
+            } else {
+                ReorderableColumn(
+                    items = tasks,
+                    keyOf = { it.id },
+                    onOrderChange = { ids -> vm.reorder(ids) },
+                ) { t ->
+                    TaskRow(task = t, vm = vm, onEdit = { onEdit(t) }, onChangeTime = { onChangeTime(t) })
+                }
             }
         }
     }
@@ -754,13 +765,22 @@ private fun TaskGroup(
         subtitle = null,
         initiallyExpanded = (title == "逾期" || title == "每日任务") && tasks.isNotEmpty(),
     ) {
-        if (tasks.isEmpty()) {
-            EmptyHint("还没有任务喵")
-        } else if (waterfall) {
-            WaterfallTaskGrid(tasks, vm, onEdit = { onEdit(it) }, onChangeTime = { onChangeTime(it) })
-        } else {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                tasks.forEach { t -> TaskRow(task = t, vm = vm, onEdit = { onEdit(t) }, onChangeTime = { onChangeTime(t) }) }
+        // 关键：分组内每行必须用稳定 key(t.id)。否则完成一条后列表变短，Compose 会按位置
+        // 复用上一行（已淡出、alpha=0 的 CompletionEffectBox）状态，导致下一行变空白（“留白”）。
+        // animateContentSize 让移除时列表平滑让位。
+        Column(Modifier.fillMaxWidth().animateContentSize()) {
+            if (tasks.isEmpty()) {
+                EmptyHint("还没有任务喵")
+            } else if (waterfall) {
+                WaterfallTaskGrid(tasks, vm, onEdit = { onEdit(it) }, onChangeTime = { onChangeTime(it) })
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    tasks.forEach { t ->
+                        key(t.id) {
+                            TaskRow(task = t, vm = vm, onEdit = { onEdit(t) }, onChangeTime = { onChangeTime(t) })
+                        }
+                    }
+                }
             }
         }
     }
