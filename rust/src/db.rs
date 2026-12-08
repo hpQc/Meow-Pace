@@ -1131,6 +1131,8 @@ pub fn unarchive_task(conn: &Connection, id: &str) -> Result<()> {
 pub fn delete_task(conn: &Connection, id: &str) -> Result<()> {
     conn.execute("DELETE FROM checkin WHERE task_id = ?1", params![id])?;
     conn.execute("DELETE FROM task_log WHERE task_id = ?1", params![id])?;
+    // 清掉这个任务的逐任务每日统计，避免删除后统计里残留一条孤儿
+    conn.execute("DELETE FROM daily_task_tally WHERE task_id = ?1", params![id])?;
     conn.execute("DELETE FROM task WHERE id = ?1", params![id])?;
     Ok(())
 }
@@ -1144,6 +1146,8 @@ pub fn clear_all(conn: &Connection) -> Result<()> {
          DELETE FROM task;
          DELETE FROM practice;
          DELETE FROM workout_log;
+         DELETE FROM daily_task_tally;
+         DELETE FROM daily_tally;
          COMMIT;",
     )?;
     Ok(())

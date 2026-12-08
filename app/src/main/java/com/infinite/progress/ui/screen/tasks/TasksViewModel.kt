@@ -89,8 +89,8 @@ class TasksViewModel : ViewModel() {
                         completed = all.filter { it.status == TaskStatus.COMPLETED }.sortedWith(manualOrder),
                         archived = all.filter { it.status == TaskStatus.ARCHIVED },
                         abandoned = all.filter { it.status == TaskStatus.ABANDONED },
-                        dailyRows = state.dailyTally.map { r ->
-                            DailyRow(titles[r.taskId] ?: r.taskId, r.completed, r.overdue)
+                        dailyRows = state.dailyTally.mapNotNull { r ->
+                            titles[r.taskId]?.let { t -> DailyRow(t, r.completed, r.overdue) }
                         },
                     )
                 }
@@ -109,7 +109,8 @@ class TasksViewModel : ViewModel() {
                 .associate { it.id to it.title }
             state.copy(
                 dailyTally = list,
-                dailyRows = list.map { DailyRow(titles[it.taskId] ?: it.taskId, it.completed, it.overdue) },
+                // 只保留仍在任务快照里的每日任务，避免删除后统计里残留一条 taskId 长串
+                dailyRows = list.mapNotNull { r -> titles[r.taskId]?.let { t -> DailyRow(t, r.completed, r.overdue) } },
             )
         }
     }
@@ -204,6 +205,7 @@ class TasksViewModel : ViewModel() {
     fun confirmDelete() = viewModelScope.launch {
         _ui.value.pendingDelete?.let { repo.delete(it.id) }
         _ui.update { it.copy(pendingDelete = null) }
+        loadTally()
     }
 
     fun cancelDelete() = _ui.update { it.copy(pendingDelete = null) }
