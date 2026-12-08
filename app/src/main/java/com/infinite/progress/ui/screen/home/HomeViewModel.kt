@@ -2,12 +2,14 @@ package com.infinite.progress.ui.screen.home
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.infinite.progress.BuildConfig
 import com.infinite.progress.data.model.DayActivity
 import com.infinite.progress.data.model.StatsOverview
 import com.infinite.progress.data.model.Task
 import com.infinite.progress.data.model.TaskStatus
 import com.infinite.progress.data.GitHubProfile
 import com.infinite.progress.data.HomeModule
+import com.infinite.progress.data.Updater
 import com.infinite.progress.data.parseModuleOrder
 import com.infinite.progress.di.ServiceLocator
 import com.infinite.progress.util.DateUtils
@@ -30,6 +32,10 @@ data class HomeModules(
     val heatmap: Boolean,
     /** 首页模块的显示顺序（设置里可长按调整）。 */
     val order: List<HomeModule> = listOf(HomeModule.TODAY, HomeModule.HEATMAP, HomeModule.OVERVIEW),
+    /** 任务是否用两列瀑布流卡片（设置里可切）。 */
+    val waterfall: Boolean = false,
+    /** 今天检测到的新版本号（null = 无 NEW 提示）。 */
+    val newVersion: String? = null,
 )
 
 data class HomeUiState(
@@ -45,6 +51,8 @@ data class HomeUiState(
     val workoutDays: List<DayActivity> = emptyList(),
     val heatmapYear: Int = LocalDate.now().year,
     val modules: HomeModules = HomeModules(true, true, true),
+    /** 有新版本时显示在「今日工作台」上的版本号；null = 不显示 NEW。 */
+    val newVersionAvailable: String? = null,
     val loading: Boolean = true,
     /** 下拉刷新进行中（首页顶部下拉时显示刷新指示器）。 */
     val refreshing: Boolean = false,
@@ -90,6 +98,9 @@ class HomeViewModel : ViewModel() {
                         today = s.homeModuleToday,
                         heatmap = s.homeModuleHeatmap,
                         order = parseModuleOrder(s.homeModuleOrder),
+                        waterfall = s.taskWaterfall,
+                        // 只显示「今天」检测到的新版本；跨天旧值自动作废
+                        newVersion = if (s.updateCheckDate == today) s.newVersionAvailable else null,
                     ),
                     pending.sortedWith(manualOrder) to completedToday.sortedWith(manualOrder),
                     all.filter { it.status == TaskStatus.ARCHIVED }.take(5) to
@@ -101,6 +112,7 @@ class HomeViewModel : ViewModel() {
                 _ui.update {
                     it.copy(
                         modules = modules,
+                        newVersionAvailable = modules.newVersion,
                         todayTasks = pending,
                         doneToday = done,
                         archivedPreview = archived,
@@ -118,6 +130,31 @@ class HomeViewModel : ViewModel() {
         viewModelScope.launch {
             gitHubRepo.ensureProfile()
             gitHubRepo.refreshOnce()
+        }
+        // 每天最多一次（404 时允许当天再试一次）：后台检测新版本，结果写回设置，由 settings 流刷新 NEW 徽标
+        viewModelScope.launch { checkUpdateIfDue() }
+    }
+
+    /**
+     * 启动时按「每天一次」策略检测 GitHub 最新版：
+     * 今天请求 < 2 次，且（今天没查过 或 上次是 404/失败还没结论）才请求。
+     * 成功即标记 resolved（即使没有更新也不再重复请求）；404/失败不标记，当天可再试一次。
+     */
+    private suspend fun checkUpdateIfDue() {
+        val s = runCatching { settingsRepo.snapshot() }.getOrNull() ?: return
+        val today = DateUtils.today()
+        val sameDay = s.updateCheckDate == today
+        val count = if (sameDay) s.updateCheckCount else 0
+        val resolved = sameDay && s.updateCheckResolved
+        if (count >= 2 || resolved) return
+        val nextCount = count + 1
+        val info = Updater.fetchLatest().getOrNull()
+        if (info != null) {
+            val newer = Updater.isNewer(info.version, BuildConfig.VERSION_NAME)
+            settingsRepo.saveUpdateCheck(today, nextCount, if (newer) info.version else null, resolved = true)
+        } else {
+            // 404（还没发布 Release）或网络失败：不标记 resolved，允许当天按上限再试
+            settingsRepo.saveUpdateCheck(today, nextCount, null, resolved = false)
         }
     }
 

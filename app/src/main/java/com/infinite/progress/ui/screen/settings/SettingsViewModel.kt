@@ -63,6 +63,7 @@ class SettingsViewModel : ViewModel() {
     fun setCacheDays(v: Int) = viewModelScope.launch { settingsRepo.setCacheDays(v) }
     fun setModule(m: HomeModule, on: Boolean) = viewModelScope.launch { settingsRepo.setModule(m, on) }
     fun setModuleOrder(order: List<HomeModule>) = viewModelScope.launch { settingsRepo.setModuleOrder(order) }
+    fun setTaskWaterfall(v: Boolean) = viewModelScope.launch { settingsRepo.setTaskWaterfall(v) }
     fun setShakeToDraw(v: Boolean) = viewModelScope.launch { settingsRepo.setShakeToDraw(v) }
     fun setCompleteEffect(v: CompleteEffect) = viewModelScope.launch { settingsRepo.setCompleteEffect(v) }
     fun setCompleteSound(v: Boolean) = viewModelScope.launch { settingsRepo.setCompleteSound(v) }

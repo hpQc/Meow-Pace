@@ -49,6 +49,7 @@ import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -146,6 +147,7 @@ fun TasksScreen(vm: TasksViewModel = viewModel()) {
                     CheckInSection(
                         tasks = ui.today,
                         vm = vm,
+                        waterfall = ui.taskWaterfall,
                         onEdit = { editing = it },
                         onChangeTime = { changingTime = it },
                     )
@@ -173,17 +175,18 @@ fun TasksScreen(vm: TasksViewModel = viewModel()) {
                             to = ui.rangeTo.orEmpty(),
                             tasks = rangeTasks,
                             vm = vm,
+                            waterfall = ui.taskWaterfall,
                             onEdit = { editing = it },
                             onChangeTime = { changingTime = it },
                         )
                     }
                 } else {
                     item { DailyListCard(ui.dailyRows) }
-                    item { TaskGroup("逾期", ui.overdue, vm, onEdit = { editing = it }, onChangeTime = { changingTime = it }) }
-                    item { TaskGroup("未来", ui.future, vm, onEdit = { editing = it }, onChangeTime = { changingTime = it }) }
-                    item { TaskGroup("已完成", ui.completed, vm, onEdit = { editing = it }, onChangeTime = { changingTime = it }) }
-                    item { TaskGroup("已归档", ui.archived, vm, onEdit = { editing = it }, onChangeTime = { changingTime = it }) }
-                    item { TaskGroup("已放弃", ui.abandoned, vm, onEdit = { editing = it }, onChangeTime = { changingTime = it }) }
+                    item { TaskGroup("逾期", ui.overdue, vm, ui.taskWaterfall, onEdit = { editing = it }, onChangeTime = { changingTime = it }) }
+                    item { TaskGroup("未来", ui.future, vm, ui.taskWaterfall, onEdit = { editing = it }, onChangeTime = { changingTime = it }) }
+                    item { TaskGroup("已完成", ui.completed, vm, ui.taskWaterfall, onEdit = { editing = it }, onChangeTime = { changingTime = it }) }
+                    item { TaskGroup("已归档", ui.archived, vm, ui.taskWaterfall, onEdit = { editing = it }, onChangeTime = { changingTime = it }) }
+                    item { TaskGroup("已放弃", ui.abandoned, vm, ui.taskWaterfall, onEdit = { editing = it }, onChangeTime = { changingTime = it }) }
                 }
             }
             }
@@ -351,6 +354,7 @@ private fun RangeResultGroup(
     to: String,
     tasks: List<Task>,
     vm: TasksViewModel,
+    waterfall: Boolean,
     onEdit: (Task) -> Unit,
     onChangeTime: (Task) -> Unit,
 ) {
@@ -362,6 +366,8 @@ private fun RangeResultGroup(
     ) {
         if (tasks.isEmpty()) {
             EmptyHint("这段时间没有任务喵")
+        } else if (waterfall) {
+            WaterfallTaskGrid(tasks, vm, onEdit = { onEdit(it) }, onChangeTime = { onChangeTime(it) })
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 tasks.forEach { t -> TaskRow(task = t, vm = vm, onEdit = { onEdit(t) }, onChangeTime = { onChangeTime(t) }) }
@@ -540,6 +546,7 @@ private fun LongTermCard(task: Task, vm: TasksViewModel, onEdit: () -> Unit, onC
 private fun CheckInSection(
     tasks: List<Task>,
     vm: TasksViewModel,
+    waterfall: Boolean,
     onEdit: (Task) -> Unit,
     onChangeTime: (Task) -> Unit,
 ) {
@@ -562,6 +569,9 @@ private fun CheckInSection(
         Spacer(Modifier.height(8.dp))
         if (tasks.isEmpty()) {
             EmptyHint("今天没有打卡任务喵，加一个或设个长期目标吧")
+        } else if (waterfall) {
+            // 瀑布流模式不启用长按拖动排序（横条模式下仍可拖动）
+            WaterfallTaskGrid(tasks, vm, onEdit = { onEdit(it) }, onChangeTime = { onChangeTime(it) })
         } else {
             ReorderableColumn(
                 items = tasks,
@@ -735,6 +745,7 @@ private fun TaskGroup(
     title: String,
     tasks: List<Task>,
     vm: TasksViewModel,
+    waterfall: Boolean,
     onEdit: (Task) -> Unit,
     onChangeTime: (Task) -> Unit,
 ) {
@@ -745,6 +756,8 @@ private fun TaskGroup(
     ) {
         if (tasks.isEmpty()) {
             EmptyHint("还没有任务喵")
+        } else if (waterfall) {
+            WaterfallTaskGrid(tasks, vm, onEdit = { onEdit(it) }, onChangeTime = { onChangeTime(it) })
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 tasks.forEach { t -> TaskRow(task = t, vm = vm, onEdit = { onEdit(t) }, onChangeTime = { onChangeTime(t) }) }
@@ -797,63 +810,189 @@ private fun TaskRow(task: Task, vm: TasksViewModel, onEdit: () -> Unit, onChange
             IconButton(onClick = { menu = true }, modifier = Modifier.size(40.dp)) {
                 Icon(AppIcons.MoreVert, contentDescription = "更多操作：${task.title}")
             }
-            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                // 逾期任务原来行内有个「今日继续做」按钮，任务多时太占位置，收进菜单
-                if (task.status == TaskStatus.ACTIVE && DateUtils.isPast(task.planDate)) {
-                    DropdownMenuItem(
-                        text = { Text("今日继续做") },
-                        leadingIcon = { Icon(AppIcons.Restore, null) },
-                        onClick = { menu = false; vm.postpone(task.id) },
-                    )
-                }
+            TaskActionsMenu(menu, { menu = false }, task, vm, onEdit, onChangeTime)
+        }
+    }
+    }
+}
+
+/** 任务操作菜单（横条与瀑布流卡片共用，避免两处逻辑漂移）。 */
+@Composable
+private fun TaskActionsMenu(
+    expanded: Boolean,
+    onDismiss: () -> Unit,
+    task: Task,
+    vm: TasksViewModel,
+    onEdit: () -> Unit,
+    onChangeTime: () -> Unit,
+) {
+    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+        // 逾期任务原来行内有个「今日继续做」按钮，任务多时太占位置，收进菜单
+        if (task.status == TaskStatus.ACTIVE && DateUtils.isPast(task.planDate)) {
+            DropdownMenuItem(
+                text = { Text("今日继续做") },
+                leadingIcon = { Icon(AppIcons.Restore, null) },
+                onClick = { onDismiss(); vm.postpone(task.id) },
+            )
+        }
+        DropdownMenuItem(
+            text = { Text("编辑") },
+            leadingIcon = { Icon(AppIcons.Edit, null) },
+            onClick = { onDismiss(); onEdit() },
+        )
+        DropdownMenuItem(
+            text = { Text("改时间") },
+            leadingIcon = { Icon(AppIcons.Calendar, null) },
+            onClick = { onDismiss(); onChangeTime() },
+        )
+        when (task.status) {
+            TaskStatus.ACTIVE -> {
                 DropdownMenuItem(
-                    text = { Text("编辑") },
-                    leadingIcon = { Icon(AppIcons.Edit, null) },
-                    onClick = { menu = false; onEdit() },
+                    text = { Text("归档") },
+                    leadingIcon = { Icon(AppIcons.Archive, null) },
+                    onClick = { onDismiss(); vm.archive(task.id) },
                 )
                 DropdownMenuItem(
-                    text = { Text("改时间") },
-                    leadingIcon = { Icon(AppIcons.Calendar, null) },
-                    onClick = { menu = false; onChangeTime() },
+                    text = { Text("不做了", color = MaterialTheme.colorScheme.error) },
+                    leadingIcon = { Icon(AppIcons.Cancel, null, tint = MaterialTheme.colorScheme.error) },
+                    onClick = { onDismiss(); vm.abandon(task.id) },
                 )
-                when (task.status) {
-                    TaskStatus.ACTIVE -> {
-                        DropdownMenuItem(
-                            text = { Text("归档") },
-                            leadingIcon = { Icon(AppIcons.Archive, null) },
-                            onClick = { menu = false; vm.archive(task.id) },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("不做了", color = MaterialTheme.colorScheme.error) },
-                            leadingIcon = { Icon(AppIcons.Cancel, null, tint = MaterialTheme.colorScheme.error) },
-                            onClick = { menu = false; vm.abandon(task.id) },
+            }
+            TaskStatus.COMPLETED -> DropdownMenuItem(
+                text = { Text("撤销完成") },
+                leadingIcon = { Icon(AppIcons.Restore, null) },
+                onClick = { onDismiss(); vm.requestUndo(task.id) },
+            )
+            TaskStatus.ARCHIVED -> DropdownMenuItem(
+                text = { Text("取消归档") },
+                leadingIcon = { Icon(AppIcons.Unarchive, null) },
+                onClick = { onDismiss(); vm.unarchive(task.id) },
+            )
+            TaskStatus.ABANDONED -> DropdownMenuItem(
+                text = { Text("恢复") },
+                leadingIcon = { Icon(AppIcons.Restore, null) },
+                onClick = { onDismiss(); vm.restore(task.id) },
+            )
+        }
+        DropdownMenuItem(
+            text = { Text("删除", color = MaterialTheme.colorScheme.error) },
+            leadingIcon = { Icon(AppIcons.Delete, null, tint = MaterialTheme.colorScheme.error) },
+            onClick = { onDismiss(); vm.requestDelete(task.id) },
+        )
+    }
+}
+
+/**
+ * 两列瀑布流：非懒加载，每行 2 张紧凑卡片（不足时补一个空 weight 占位保持左对齐）。
+ * 不用 LazyVerticalStaggeredGrid，避免与外层 LazyColumn 嵌套滚动冲突。
+ */
+@Composable
+private fun WaterfallTaskGrid(
+    tasks: List<Task>,
+    vm: TasksViewModel,
+    onEdit: (Task) -> Unit,
+    onChangeTime: (Task) -> Unit,
+) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        tasks.chunked(2).forEach { row ->
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.Top,
+            ) {
+                row.forEach { t ->
+                    key(t.id) {
+                        WaterfallTaskCard(
+                            task = t,
+                            vm = vm,
+                            onEdit = { onEdit(t) },
+                            onChangeTime = { onChangeTime(t) },
+                            modifier = Modifier.weight(1f),
                         )
                     }
-                    TaskStatus.COMPLETED -> DropdownMenuItem(
-                        text = { Text("撤销完成") },
-                        leadingIcon = { Icon(AppIcons.Restore, null) },
-                        onClick = { menu = false; vm.requestUndo(task.id) },
-                    )
-                    TaskStatus.ARCHIVED -> DropdownMenuItem(
-                        text = { Text("取消归档") },
-                        leadingIcon = { Icon(AppIcons.Unarchive, null) },
-                        onClick = { menu = false; vm.unarchive(task.id) },
-                    )
-                    TaskStatus.ABANDONED -> DropdownMenuItem(
-                        text = { Text("恢复") },
-                        leadingIcon = { Icon(AppIcons.Restore, null) },
-                        onClick = { menu = false; vm.restore(task.id) },
-                    )
-                    TaskStatus.COMPLETED -> Unit
                 }
-                DropdownMenuItem(
-                    text = { Text("删除", color = MaterialTheme.colorScheme.error) },
-                    leadingIcon = { Icon(AppIcons.Delete, null, tint = MaterialTheme.colorScheme.error) },
-                    onClick = { menu = false; vm.requestDelete(task.id) },
-                )
+                if (row.size == 1) Spacer(Modifier.weight(1f))
             }
         }
     }
+}
+
+/** 紧凑任务卡：点标题进详情、完成/撤销、右上角更多菜单，交互与横条一致。 */
+@Composable
+private fun WaterfallTaskCard(
+    task: Task,
+    vm: TasksViewModel,
+    onEdit: () -> Unit,
+    onChangeTime: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var menu by remember { mutableStateOf(false) }
+    var detail by remember { mutableStateOf(false) }
+    if (detail) TaskDetailDialog(task, onDismiss = { detail = false })
+    val fx = LocalCompleteFx.current
+    val doneDaily = task.daily && task.lastDoneDate == DateUtils.today() && task.status == TaskStatus.ACTIVE
+    CompletionEffectBox(
+        effect = fx.effect,
+        soundEnabled = fx.soundEnabled,
+        onFinished = { vm.complete(task.id) },
+    ) { trigger ->
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            modifier = modifier.fillMaxWidth(),
+        ) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clickable { detail = true }
+                    .padding(12.dp)
+                    .semantics(mergeDescendants = true) { contentDescription = buildTaskSemantics(task) },
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    PriorityDot(task.priority)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        task.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Box {
+                        IconButton(onClick = { menu = true }, modifier = Modifier.size(32.dp)) {
+                            Icon(AppIcons.MoreVert, contentDescription = "更多操作：${task.title}")
+                        }
+                        TaskActionsMenu(menu, { menu = false }, task, vm, onEdit, onChangeTime)
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (task.daily) {
+                        DailyBadge()
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    Text(
+                        "${task.planDate} · ${taskRowLabel(task)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Spacer(Modifier.weight(1f))
+                    if (task.status == TaskStatus.COMPLETED || doneDaily) {
+                        TextButton(onClick = { vm.requestUndo(task.id) }) { Text("撤销") }
+                    }
+                    if ((task.status == TaskStatus.ACTIVE && !doneDaily) || task.status == TaskStatus.ARCHIVED) {
+                        FilledTonalIconButton(onClick = trigger, modifier = Modifier.size(40.dp)) {
+                            Icon(AppIcons.CheckCircle, contentDescription = "打卡完成：${task.title}", tint = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

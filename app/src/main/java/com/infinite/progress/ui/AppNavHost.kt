@@ -368,7 +368,7 @@ fun AppNavHost(nav: NavHostController) {
 @Composable
 private fun TabContent(route: String, nav: NavHostController) {
     when (route) {
-        Routes.HOME -> HomeScreen(onOpenTasks = { nav.switchTab(Routes.TASKS) })
+        Routes.HOME -> HomeScreen(onOpenTasks = { nav.switchTab(Routes.TASKS) }, onOpenAbout = { nav.navigate(Routes.ABOUT) })
         Routes.TASKS -> TasksScreen()
         Routes.FEATURE3 -> PracticeScreen()
         Routes.MORE -> MoreScreen(onOpen = { nav.navigate(it) })
@@ -412,7 +412,7 @@ private fun AppNavGraph(nav: NavHostController, motion: Boolean, instantPop: Boo
         // 主 Tab 内容底部留出底栏高度（底栏浮在这块留白里）；二级页不加留白、铺满整屏，滑入时直接盖住底栏。
         composable(Routes.HOME) {
             Box(Modifier.fillMaxSize().padding(bottom = barHeight)) {
-                HomeScreen(onOpenTasks = { nav.switchTab(Routes.TASKS) })
+                HomeScreen(onOpenTasks = { nav.switchTab(Routes.TASKS) }, onOpenAbout = { nav.navigate(Routes.ABOUT) })
             }
         }
         composable(Routes.TASKS) {

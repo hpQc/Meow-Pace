@@ -106,6 +106,7 @@ import java.time.LocalDate
 @Composable
 fun HomeScreen(
     onOpenTasks: (TaskFilterArg) -> Unit,
+    onOpenAbout: () -> Unit = {},
     vm: HomeViewModel = viewModel(),
 ) {
     val ui by vm.ui.collectAsStateWithLifecycle()
@@ -135,13 +136,13 @@ fun HomeScreen(
             ) {
                 Column(Modifier.weight(1.5f), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     // 今日工作台固定在最上面，不参与排序
-                    DashboardHero(ui.overview, profile, { linking = true }, { vm.unlinkGitHub() }, { onOpenTasks(TaskFilterArg.Today) })
+                    DashboardHero(overview = ui.overview, profile = profile, newVersion = ui.newVersionAvailable, onLinkGitHub = { linking = true }, onUnlinkGitHub = { vm.unlinkGitHub() }, onOpenTasks = { onOpenTasks(TaskFilterArg.Today) }, onOpenAbout = onOpenAbout)
                     // 其余模块顺序由设置决定（默认：今日待办 → 贴片卡片 → 热力图）
                     ui.modules.order.filter { it != HomeModule.HEATMAP }.forEach { m ->
                         when (m) {
                             HomeModule.TODAY -> if (ui.modules.today) {
                                 DashboardCard {
-                                    TodayTasksSection(ui.todayTasks, vm::complete, { quickAdd = true }) {
+                                    TodayTasksSection(ui.todayTasks, vm::complete, { quickAdd = true }, ui.modules.waterfall) {
                                         onOpenTasks(TaskFilterArg.Today)
                                     }
                                 }
@@ -186,14 +187,14 @@ fun HomeScreen(
             ) {
                 // 今日工作台固定第一，下面的模块按设置顺序排（默认：今日待办 → 贴片卡片 → 热力图）
                 item(key = "hero") {
-                    DashboardHero(ui.overview, profile, { linking = true }, { vm.unlinkGitHub() }, { onOpenTasks(TaskFilterArg.Today) })
+                    DashboardHero(overview = ui.overview, profile = profile, newVersion = ui.newVersionAvailable, onLinkGitHub = { linking = true }, onUnlinkGitHub = { vm.unlinkGitHub() }, onOpenTasks = { onOpenTasks(TaskFilterArg.Today) }, onOpenAbout = onOpenAbout)
                 }
                 ui.modules.order.forEach { m ->
                     when (m) {
                         HomeModule.TODAY -> if (ui.modules.today) {
                             item(key = "today") {
                                 DashboardCard {
-                                    TodayTasksSection(ui.todayTasks, vm::complete, { quickAdd = true }) {
+                                    TodayTasksSection(ui.todayTasks, vm::complete, { quickAdd = true }, ui.modules.waterfall) {
                                         onOpenTasks(TaskFilterArg.Today)
                                     }
                                 }
@@ -272,9 +273,11 @@ private fun DashboardCard(
 private fun DashboardHero(
     overview: StatsOverview,
     profile: GitHubProfile?,
+    newVersion: String?,
     onLinkGitHub: () -> Unit,
     onUnlinkGitHub: () -> Unit,
     onOpenTasks: () -> Unit,
+    onOpenAbout: () -> Unit,
 ) {
     val doneToday = overview.todayCompleted
     val planned = doneToday + overview.plannedToday
@@ -335,6 +338,11 @@ private fun DashboardHero(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f),
                     )
+                    // 有新版本：醒目 NEW 徽标，点击去关于页
+                    if (newVersion != null) {
+                        NewVersionBadge(newVersion, onOpenAbout)
+                        Spacer(Modifier.width(8.dp))
+                    }
                     // 关联/已登录 GitHub：补上右上角空白，也让留言板身份一眼可见
                     if (profile != null) ProfileChip(profile, onUnlinkGitHub) else LinkGitHubChip(onLinkGitHub)
                 }
@@ -378,6 +386,23 @@ private fun DashboardHero(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun NewVersionBadge(version: String, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(50),
+        color = MaterialTheme.colorScheme.error,
+        contentColor = MaterialTheme.colorScheme.onError,
+        modifier = Modifier.semantics { contentDescription = "有新版本 $version，点击查看关于页" },
+    ) {
+        Text(
+            "NEW v$version",
+            style = MaterialTheme.typography.labelSmall,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+        )
     }
 }
 
@@ -716,6 +741,7 @@ private fun TodayTasksSection(
     tasks: List<Task>,
     onCheckIn: (String) -> Unit,
     onQuickAdd: () -> Unit,
+    waterfall: Boolean,
     onSeeAll: () -> Unit,
 ) {
     Column(Modifier.fillMaxWidth()) {
@@ -737,13 +763,21 @@ private fun TodayTasksSection(
             animating.retainAll(tasks.map { it.id }.toSet())
         }
         Column(Modifier.animateContentSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            tasks.forEach { task ->
-                key(task.id) {
-                    TodayTaskRow(
-                        task = task,
-                        onAnimStart = { if (!animating.contains(task.id)) animating.add(task.id) },
-                        onCheckIn = { onCheckIn(task.id) },
-                    )
+            if (waterfall) {
+                TodayWaterfallGrid(
+                    tasks = tasks,
+                    onAnimStart = { id -> if (!animating.contains(id)) animating.add(id) },
+                    onCheckIn = { id -> onCheckIn(id) },
+                )
+            } else {
+                tasks.forEach { task ->
+                    key(task.id) {
+                        TodayTaskRow(
+                            task = task,
+                            onAnimStart = { if (!animating.contains(task.id)) animating.add(task.id) },
+                            onCheckIn = { onCheckIn(task.id) },
+                        )
+                    }
                 }
             }
             if (tasks.isEmpty() || tasks.all { animating.contains(it.id) }) {
@@ -803,6 +837,101 @@ private fun TodayTaskRow(task: Task, onAnimStart: () -> Unit = {}, onCheckIn: ()
                         contentDescription = "完成任务：${task.title}",
                         tint = MaterialTheme.colorScheme.primary,
                     )
+                }
+            }
+        }
+    }
+}
+
+/** 两列瀑布流（非懒加载）：每行 2 张紧凑打卡卡片，避免与外层 LazyColumn 嵌套滚动。 */
+@Composable
+private fun TodayWaterfallGrid(
+    tasks: List<Task>,
+    onAnimStart: (String) -> Unit,
+    onCheckIn: (String) -> Unit,
+) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        tasks.chunked(2).forEach { row ->
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.Top,
+            ) {
+                row.forEach { task ->
+                    key(task.id) {
+                        TodayWaterfallCard(
+                            task = task,
+                            onAnimStart = { onAnimStart(task.id) },
+                            onCheckIn = { onCheckIn(task.id) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+                if (row.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+/** 首页今日待办的紧凑卡片：点标题看详情，勾选完成（带动效），与横条 TodayTaskRow 交互一致。 */
+@Composable
+private fun TodayWaterfallCard(
+    task: Task,
+    onAnimStart: () -> Unit,
+    onCheckIn: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var detail by remember { mutableStateOf(false) }
+    if (detail) TaskDetailDialog(task, onDismiss = { detail = false })
+    val fx = LocalCompleteFx.current
+    CompletionEffectBox(
+        effect = fx.effect,
+        soundEnabled = fx.soundEnabled,
+        onFinished = onCheckIn,
+        onAnimStart = onAnimStart,
+    ) { trigger ->
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            modifier = modifier.fillMaxWidth(),
+        ) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clickable { detail = true }
+                    .padding(12.dp)
+                    .semantics(mergeDescendants = true) { contentDescription = buildTaskSemantics(task) },
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    PriorityDot(task.priority)
+                    Spacer(Modifier.width(8.dp))
+                    if (task.daily) {
+                        DailyBadge()
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    Text(
+                        task.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        task.planDate,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                    FilledTonalIconButton(onClick = trigger, modifier = Modifier.size(40.dp)) {
+                        Icon(
+                            AppIcons.CheckCircle,
+                            contentDescription = "完成任务：${task.title}",
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
                 }
             }
         }

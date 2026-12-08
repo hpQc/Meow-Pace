@@ -48,6 +48,8 @@ data class TasksUiState(
     val dailyTally: List<DailyTaskTally> = emptyList(),
     /** 结合任务标题后的「每日任务」展示行（逐任务：标题 + 已完成/逾期）。 */
     val dailyRows: List<DailyRow> = emptyList(),
+    /** 任务是否用两列瀑布流卡片（设置里可切）。 */
+    val taskWaterfall: Boolean = false,
 ) {
     fun all(): List<Task> = longTerm + daily + today + overdue + future + completed + archived + abandoned
     fun byId(id: String?): Task? = rangeResult?.firstOrNull { it.id == id }
@@ -68,6 +70,10 @@ class TasksViewModel : ViewModel() {
             repo.refresh()
             loadTop5()
             loadTally()
+        }
+        // 跟随设置：任务横条 ↔ 两列瀑布流
+        viewModelScope.launch {
+            settingsRepo.settings.collect { s -> _ui.update { it.copy(taskWaterfall = s.taskWaterfall) } }
         }
         // 单一派生：一次遍历算出全部分组，避免 6 个 collector 各自重组
         viewModelScope.launch {

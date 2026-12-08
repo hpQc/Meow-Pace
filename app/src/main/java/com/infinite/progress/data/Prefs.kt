@@ -49,6 +49,8 @@ data class Settings(
     val homeModuleHeatmap: Boolean = true,
     /** 首页模块顺序（逗号分隔的 HomeModule 名），默认：今日待办 → 热力图 → 贴片卡片。 */
     val homeModuleOrder: String = "TODAY,HEATMAP,OVERVIEW",
+    /** 任务横条卡片 ↔ 两列瀑布流（打卡待办 + 首页今日待办）；关闭恢复横条。 */
+    val taskWaterfall: Boolean = false,
     val imageCacheDays: Int = 7,
     val imageCacheMaxMb: Int = 128,
     // 节拍器上次的设定（记住用户调过的 BPM/拍号/细分）
@@ -93,6 +95,12 @@ data class Settings(
     val omikujiPityThreshold: Int = 10,
     val omikujiSound: Boolean = true,
     val omikujiVibrate: Boolean = true,
+    // 更新检测（本机状态，不随导入恢复）：最近一次检测日期 / 当天已请求次数 / 已发现的新版本号 / 是否已得到确定结果
+    // updateCheckResolved=false 表示上次是 404（还没发布 Release）或网络失败，允许当天再试一次（一天最多 2 次）
+    val updateCheckDate: String = "",
+    val updateCheckCount: Int = 0,
+    val newVersionAvailable: String? = null,
+    val updateCheckResolved: Boolean = false,
 )
 
 /** 首页模块（03 §4、06 §6）：隐藏≠删数据；至少保留一个。 */
@@ -146,6 +154,11 @@ class SettingsRepository(private val context: Context) {
         val MOD_TODAY = booleanPreferencesKey("home_module_today")
         val MOD_HEATMAP = booleanPreferencesKey("home_module_heatmap")
         val MOD_ORDER = stringPreferencesKey("home_module_order")
+        val TASK_WATERFALL = booleanPreferencesKey("task_waterfall")
+        val UPD_CHECK_DATE = stringPreferencesKey("update_check_date")
+        val UPD_CHECK_COUNT = intPreferencesKey("update_check_count")
+        val UPD_NEW_VERSION = stringPreferencesKey("new_version_available")
+        val UPD_CHECK_RESOLVED = booleanPreferencesKey("update_check_resolved")
         val CACHE_DAYS = intPreferencesKey("image_cache_days")
         val CACHE_MB = intPreferencesKey("image_cache_max_mb")
         val METRO_BPM = intPreferencesKey("metronome_bpm")
@@ -203,6 +216,7 @@ class SettingsRepository(private val context: Context) {
             homeModuleToday = p[K.MOD_TODAY] ?: true,
             homeModuleHeatmap = p[K.MOD_HEATMAP] ?: true,
             homeModuleOrder = migrateOrder(p[K.MOD_ORDER]),
+            taskWaterfall = p[K.TASK_WATERFALL] ?: false,
             imageCacheDays = p[K.CACHE_DAYS] ?: 7,
             imageCacheMaxMb = p[K.CACHE_MB] ?: 128,
             metronomeBpm = p[K.METRO_BPM] ?: 100,
@@ -236,6 +250,10 @@ class SettingsRepository(private val context: Context) {
             omikujiPityThreshold = p[K.OMI_THRESH] ?: 10,
             omikujiSound = p[K.OMI_SOUND] ?: true,
             omikujiVibrate = p[K.OMI_VIB] ?: true,
+            updateCheckDate = p[K.UPD_CHECK_DATE] ?: "",
+            updateCheckCount = p[K.UPD_CHECK_COUNT] ?: 0,
+            newVersionAvailable = p[K.UPD_NEW_VERSION],
+            updateCheckResolved = p[K.UPD_CHECK_RESOLVED] ?: false,
         ).also { cached = it }
     }
 
@@ -264,6 +282,16 @@ class SettingsRepository(private val context: Context) {
     suspend fun setOmikujiVibrate(v: Boolean) = context.appDataStore.edit { it[K.OMI_VIB] = v }
     suspend fun setCacheMb(v: Int) = context.appDataStore.edit { it[K.CACHE_MB] = v }
     suspend fun setCacheDays(v: Int) = context.appDataStore.edit { it[K.CACHE_DAYS] = v }
+    suspend fun setTaskWaterfall(v: Boolean) = context.appDataStore.edit { it[K.TASK_WATERFALL] = v }
+
+    /** 保存更新检测状态：当天请求次数、已发现的新版本、是否已得到确定结果（404=false，可当天再试）。 */
+    suspend fun saveUpdateCheck(date: String, count: Int, newVersion: String?, resolved: Boolean) =
+        context.appDataStore.edit { p ->
+            p[K.UPD_CHECK_DATE] = date
+            p[K.UPD_CHECK_COUNT] = count
+            if (newVersion.isNullOrBlank()) p.remove(K.UPD_NEW_VERSION) else p[K.UPD_NEW_VERSION] = newVersion
+            p[K.UPD_CHECK_RESOLVED] = resolved
+        }
 
     /** 记住节拍器设置（BPM / 拍号 / 细分），下次打开沿用。 */
     suspend fun saveMetronome(bpm: Int, beats: Int, noteValue: Int, subdivision: Int) =
@@ -350,6 +378,7 @@ class SettingsRepository(private val context: Context) {
         p[K.MOD_TODAY] = s.homeModuleToday
         p[K.MOD_HEATMAP] = s.homeModuleHeatmap
         p[K.MOD_ORDER] = s.homeModuleOrder
+        p[K.TASK_WATERFALL] = s.taskWaterfall
         p[K.CACHE_DAYS] = s.imageCacheDays
         p[K.CACHE_MB] = s.imageCacheMaxMb
         p[K.METRO_BPM] = s.metronomeBpm

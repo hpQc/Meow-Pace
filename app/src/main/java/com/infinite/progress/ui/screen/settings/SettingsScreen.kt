@@ -124,6 +124,7 @@ fun SettingsScreen(onBack: () -> Unit, vm: SettingsViewModel = viewModel()) {
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
             item { AppearanceGroup(s, vm) }
+            item { TaskLayoutGroup(s, vm) }
             item {
                 SettingsGroup("动效") {
                     SettingSwitchRow("动效", "开启 Q 弹动画与转场（受系统减少动画影响）", s.motionEnabled, vm::setMotion)
@@ -246,6 +247,18 @@ private fun AppearanceGroup(s: Settings, vm: SettingsViewModel) {
                 s.themeMode == ThemeMode.DARK_BLACK -> "纯黑主题不支持壁纸取色"
                 else -> null
             },
+        )
+    }
+}
+
+@Composable
+private fun TaskLayoutGroup(s: Settings, vm: SettingsViewModel) {
+    SettingsGroup("任务显示") {
+        SettingSwitchRow(
+            label = "任务用瀑布流",
+            subtitle = "开启后，打卡待办与首页今日待办的任务横条卡片改为两列瀑布流；关闭恢复原横条",
+            checked = s.taskWaterfall,
+            onChange = vm::setTaskWaterfall,
         )
     }
 }
