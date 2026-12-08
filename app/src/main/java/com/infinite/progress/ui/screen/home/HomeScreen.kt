@@ -112,8 +112,8 @@ fun HomeScreen(
 ) {
     val ui by vm.ui.collectAsStateWithLifecycle()
     val profile by vm.profile.collectAsStateWithLifecycle()
-    // 直接读全局可观察的瀑布流开关（Compose 观察 mutableState，一拨即变）
-    val waterfallMode = com.infinite.progress.data.TaskViewConfig.waterfall
+    // 瀑布流功能已移除，任务恒为横条
+    val waterfallMode = false
     var linking by remember { mutableStateOf(false) }
     var quickAdd by remember { mutableStateOf(false) }
     // 热力图当前选中的类别（0 打卡 / 1 练习 / 2 运动），提升到这里让「贴片卡片」跟着联动
