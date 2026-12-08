@@ -214,7 +214,7 @@ fun SettingSwitchRow(
                 )
             }
         }
-        Switch(checked = checked, onCheckedChange = null, enabled = disabledStateDesc == null)
+        Switch(checked = checked, onCheckedChange = { if (disabledStateDesc == null) onChange(it) }, enabled = disabledStateDesc == null)
     }
 }
 
