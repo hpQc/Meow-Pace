@@ -24,6 +24,8 @@ object NativeBridge {
 
     external fun queryTasks(queryJson: String): String
     external fun statsOverview(nowMillis: Long): String
+    /** 每日任务累计统计（应做/逾期/已完成=反推）。 */
+    external fun dailyTally(nowMillis: Long): String
     external fun heatmapBuckets(year: Int): String
 
     external fun upsertTask(taskJson: String)

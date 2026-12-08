@@ -35,6 +35,31 @@ fn sample(id: &str) -> Task {
 }
 
 #[test]
+fn daily_tally_counts_overdue_and_completed() {
+    use chrono::TimeZone;
+    let c = fresh();
+    let mut t = sample("ddaily");
+    t.daily = true;
+    t.plan_date = "2026-12-01".into();
+    t.created_at = chrono::Local.with_ymd_and_hms(2026, 12, 1, 0, 0, 0).unwrap().timestamp_millis();
+    db::upsert_task(&c, &t).unwrap();
+    // 12-01 完成一次
+    let at1 = chrono::Local.with_ymd_and_hms(2026, 12, 1, 10, 0, 0).unwrap().timestamp_millis();
+    db::complete_task(&c, "ddaily", at1).unwrap();
+    // 结算到 12-03：应结算 12-01（做了）、12-02（没做）
+    db::roll_daily_forward(&c, "2026-12-03").unwrap();
+    let tally = db::daily_tally(&c).unwrap();
+    assert_eq!(tally.expected, 2, "12-01 与 12-02 两天应做");
+    assert_eq!(tally.overdue, 1, "12-02 未做算 1 次逾期");
+    assert_eq!(tally.completed, 1, "反推已完成 = 2 - 1");
+    // 同一天再结算不应重复累加
+    db::roll_daily_forward(&c, "2026-12-03").unwrap();
+    let t2 = db::daily_tally(&c).unwrap();
+    assert_eq!(t2.expected, 2);
+    assert_eq!(t2.overdue, 1);
+}
+
+#[test]
 fn level_thresholds_match_contract() {
     assert_eq!(level_for_count(0), 0);
     assert_eq!(level_for_count(1), 1);

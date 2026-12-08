@@ -15,6 +15,11 @@ import com.infinite.progress.data.Top5Repository
 import com.infinite.progress.data.RustTop5Repository
 import com.infinite.progress.data.WorkoutRepository
 import com.infinite.progress.data.RustWorkoutRepository
+import com.infinite.progress.data.pomodoro.PomodoroController
+import com.infinite.progress.data.pomodoro.PomodoroStore
+import com.infinite.progress.data.pomodoro.toPomodoroConfig
+import com.infinite.progress.util.PomodoroNotifications
+import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -44,6 +49,10 @@ object ServiceLocator {
     lateinit var statsRepository: StatsRepository
         private set
 
+    /** 番茄钟控制器：App 级单例，页面销毁不影响计时（第一版 7 节 / 第二版 4.3）。 */
+    lateinit var pomodoroController: PomodoroController
+        private set
+
     /** App 私有目录（数据页读 app.db 大小用）。 */
     lateinit var filesDir: String
         private set
@@ -67,5 +76,20 @@ object ServiceLocator {
         top5Repository = RustTop5Repository()
         omikujiRepository = RustOmikujiRepository()
         statsRepository = StatsRepository()
+        pomodoroController = PomodoroController(
+            store = PomodoroStore(File(app.filesDir, "pomodoro.json")),
+            scope = appScope,
+            configProvider = { settingsRepository.cached.toPomodoroConfig() },
+            onPhaseEnded = { record, next ->
+                val s = settingsRepository.cached
+                PomodoroNotifications.phaseEnded(
+                    app,
+                    record,
+                    next,
+                    sound = s.pomodoroSoundEnabled,
+                    vibrate = s.pomodoroVibrationEnabled,
+                )
+            },
+        ).also { it.startTicker() }
     }
 }

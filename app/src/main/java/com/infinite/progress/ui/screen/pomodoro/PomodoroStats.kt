@@ -1,0 +1,84 @@
+package com.infinite.progress.ui.screen.pomodoro
+
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+
+/**
+ * 统计口径（纯函数，可单测）。全站只用这一套，避免"今日数字"和"历史记录"对不上：
+ *  - 完成番茄数 = FOCUS 且 COMPLETED 的记录条数
+ *  - 有效专注时长 = FOCUS 且 COMPLETED 记录的 effectiveMs 之和（与完成次数同口径；
+ *    跳过/主动结束的专注不算时长，暂停/打断在结算时已排除）
+ *  - 休息、跳过、主动结束都不算完成番茄，也不计入专注分钟
+ *  - 记录按**阶段开始日期**归属，跨午夜不会劈成两天
+ */
+object PomodoroStats {
+
+    data class Day(
+        val focusCount: Int = 0,
+        val focusMs: Long = 0,
+        val attempts: Int = 0,
+        val interrupted: Int = 0,
+    ) {
+        val completionRate: Float get() = if (attempts == 0) 0f else focusCount.toFloat() / attempts
+    }
+
+    fun dateOf(ms: Long, zone: ZoneId = ZoneId.systemDefault()): LocalDate =
+        Instant.ofEpochMilli(ms).atZone(zone).toLocalDate()
+
+    fun focusRecords(records: List<PomodoroRecord>): List<PomodoroRecord> =
+        records.filter { it.phase == PomodoroPhase.FOCUS }
+
+    /** 某一天的汇总。专注分钟只累计已完成的 FOCUS，与完成次数保持同一口径。 */
+    fun forDate(records: List<PomodoroRecord>, date: LocalDate, zone: ZoneId = ZoneId.systemDefault()): Day {
+        var count = 0
+        var ms = 0L
+        var attempts = 0
+        var interrupted = 0
+        for (record in focusRecords(records)) {
+            if (dateOf(record.startedAt, zone) != date) continue
+            attempts += 1
+            if (record.result == PomodoroResult.COMPLETED) {
+                count += 1
+                ms += record.effectiveMs
+            }
+            if (record.interruptionCount > 0) interrupted += 1
+        }
+        return Day(count, ms, attempts, interrupted)
+    }
+
+    fun today(records: List<PomodoroRecord>, now: Long, zone: ZoneId = ZoneId.systemDefault()): Day =
+        forDate(records, dateOf(now, zone), zone)
+
+    /**
+     * 连续完成天数：从今天（今天还没有完成则从昨天）往前，连续有 ≥1 次 FOCUS COMPLETED 的天数。
+     * 只有"完成"的专注算数，跳过/主动结束不算；中间断一天就停。
+     */
+    fun streak(records: List<PomodoroRecord>, now: Long, zone: ZoneId = ZoneId.systemDefault()): Int {
+        val completedDays = focusRecords(records)
+            .filter { it.result == PomodoroResult.COMPLETED }
+            .mapTo(HashSet()) { dateOf(it.startedAt, zone) }
+        var day = dateOf(now, zone)
+        if (day !in completedDays) day = day.minusDays(1)
+        var count = 0
+        while (day in completedDays) {
+            count += 1
+            day = day.minusDays(1)
+        }
+        return count
+    }
+
+    /** 近 [days] 天的每日完成数（用于日历热力格），最早的在前。 */
+    fun lastDays(
+        records: List<PomodoroRecord>,
+        days: Int,
+        now: Long,
+        zone: ZoneId = ZoneId.systemDefault(),
+    ): List<Pair<LocalDate, Day>> {
+        val end = dateOf(now, zone)
+        return (days - 1 downTo 0).map { offset ->
+            val date = end.minusDays(offset.toLong())
+            date to forDate(records, date, zone)
+        }
+    }
+}

@@ -1,5 +1,6 @@
 package com.infinite.progress
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -9,6 +10,8 @@ import androidx.lifecycle.lifecycleScope
 import com.infinite.progress.di.ServiceLocator
 import com.infinite.progress.ui.AppRoot
 import com.infinite.progress.util.IslandNotification
+import com.infinite.progress.util.PomodoroNotifications
+import com.infinite.progress.util.PomodoroOpenRequest
 import com.infinite.progress.widget.TodayWidgetProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -24,6 +27,20 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent { AppRoot() }
+        handlePomodoroIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handlePomodoroIntent(intent)
+    }
+
+    /** 阶段结束通知点进来时，把"打开番茄钟"的请求投给导航宿主。 */
+    private fun handlePomodoroIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(PomodoroNotifications.EXTRA_OPEN_POMODORO, false) == true) {
+            PomodoroOpenRequest.request()
+            intent.removeExtra(PomodoroNotifications.EXTRA_OPEN_POMODORO)
+        }
     }
 
     override fun onResume() {

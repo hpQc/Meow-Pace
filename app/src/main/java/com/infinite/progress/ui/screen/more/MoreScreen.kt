@@ -43,7 +43,7 @@ private val MoreEntries = listOf(
     MoreEntry("omikuji", "每日抽签", "摇一摇竹筒，看看今天的签", AppIcons.Star, Routes.OMIKUJI),
     MoreEntry("settings", "设置", "外观、动效、数据与缓存", AppIcons.Settings, Routes.SETTINGS),
     MoreEntry("data", "数据", "看看现在存了些什么", AppIcons.Checklist, Routes.DATA),
-    MoreEntry("pomodoro", "番茄闹钟", "专注计时（稍后开放）", AppIcons.Bolt, Routes.POMODORO),
+    MoreEntry("pomodoro", "番茄闹钟", "专注计时与休息节奏", AppIcons.Bolt, Routes.POMODORO),
     MoreEntry("cat", "猫猫提醒", "让猫猫来提醒你（稍后开放）", AppIcons.Star, Routes.CAT_REMIND),
     MoreEntry("giscus", "GitHub 留言板", "讨论与留言", AppIcons.Message, Routes.GISCUS),
     MoreEntry("about", "关于", "版本与开发进度", AppIcons.Info, Routes.ABOUT),

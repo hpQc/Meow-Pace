@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -72,10 +73,12 @@ import com.infinite.progress.ui.screen.home.HomeScreen
 import com.infinite.progress.ui.screen.more.ComingSoonScreen
 import com.infinite.progress.ui.screen.more.MoreScreen
 import com.infinite.progress.ui.screen.omikuji.OmikujiScreen
+import com.infinite.progress.ui.screen.pomodoro.PomodoroScreen
 import com.infinite.progress.ui.screen.practice.PracticeScreen
 import com.infinite.progress.ui.screen.settings.SettingsScreen
 import com.infinite.progress.ui.screen.tasks.TasksScreen
 import com.infinite.progress.ui.theme.LocalMotionEnabled
+import com.infinite.progress.util.PomodoroOpenRequest
 
 /** 一级 Tab 切换不压返回栈（02 §1）。 */
 fun NavHostController.switchTab(route: String) {
@@ -103,6 +106,15 @@ fun AppNavHost(nav: NavHostController) {
     val backStack by nav.currentBackStackEntryAsState()
     val route = backStack?.destination?.route
     val tabRoute = navItemOf(route)
+
+    // 从阶段结束通知点进来：直接落到番茄钟页（不影响返回栈，返回回主 Tab）
+    val wantPomodoro by PomodoroOpenRequest.pending.collectAsStateWithLifecycle()
+    LaunchedEffect(wantPomodoro) {
+        if (wantPomodoro) {
+            PomodoroOpenRequest.consume()
+            nav.navigate(Routes.POMODORO) { launchSingleTop = true }
+        }
+    }
 
     var pbActive by remember { mutableStateOf(false) }
     var pbProgress by remember { mutableFloatStateOf(0f) }
@@ -418,7 +430,7 @@ private fun AppNavGraph(nav: NavHostController, motion: Boolean, instantPop: Boo
         composable(Routes.DATA) { DataScreen(onBack = { nav.popBackStack() }) }
         composable(Routes.OMIKUJI) { OmikujiScreen(onBack = { nav.popBackStack() }) }
         composable(Routes.POMODORO) {
-            ComingSoonScreen("番茄闹钟", "专注计时功能稍后开放，敬请期待", onBack = { nav.popBackStack() })
+            PomodoroScreen(onBack = { nav.popBackStack() })
         }
         composable(Routes.CAT_REMIND) {
             ComingSoonScreen("猫猫提醒", "猫猫提醒功能稍后开放，敬请期待", onBack = { nav.popBackStack() })

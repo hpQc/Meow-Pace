@@ -171,6 +171,13 @@ data class DataStats(
 )
 
 @Serializable
+data class DailyTally(
+    val expected: Int = 0,
+    val overdue: Int = 0,
+    val completed: Int = 0,
+)
+
+@Serializable
 data class StatsOverview(    val todayCompleted: Int = 0,
     val monthActiveDays: Int = 0,
     val streak: Int = 0,

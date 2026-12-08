@@ -44,6 +44,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.infinite.progress.di.ServiceLocator
 import com.infinite.progress.ui.icons.AppIcons
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlin.math.sqrt
 
@@ -66,7 +67,11 @@ fun OmikujiScreen(onBack: () -> Unit) {
     val shakeEnabledState = rememberUpdatedState(shakeEnabled)
 
     LaunchedEffect(Unit) {
-        html = withContext(Dispatchers.IO) { runCatching { buildOmikujiHtml(ctx) }.getOrNull() }
+        val built = withContext(Dispatchers.IO) { runCatching { buildOmikujiHtml(ctx) }.getOrNull() }
+        // 先让二级页「滑入」动画播完（约 240ms）再创建 WebView：WebView 冷启动会卡主线程几百毫秒，
+        // 一进页面就建会把转场吞掉（看着像瞬间打开、没有动画）。等待期间显示加载圈。
+        delay(280)
+        html = built
     }
 
     DisposableEffect(Unit) {

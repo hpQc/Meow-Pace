@@ -40,6 +40,8 @@ data class TasksUiState(
     val top5: List<Top5Event> = List(5) { Top5Event(it) },
     /** 以凌晨 4 点为界：4 点前仍算「今天」，TOP5 到次日 4 点才转换。 */
     val top5Date: String = DateUtils.tomorrow(),
+    /** 每日任务累计统计：逾期 / 已完成（=应完成-逾期 反推）。 */
+    val dailyTally: com.infinite.progress.data.model.DailyTally = com.infinite.progress.data.model.DailyTally(),
 ) {
     fun all(): List<Task> = longTerm + daily + today + overdue + future + completed + archived + abandoned
     fun byId(id: String?): Task? = rangeResult?.firstOrNull { it.id == id }
@@ -59,6 +61,7 @@ class TasksViewModel : ViewModel() {
             top5Repo.convertDue(DateUtils.logicalToday())
             repo.refresh()
             loadTop5()
+            loadTally()
         }
         // 单一派生：一次遍历算出全部分组，避免 6 个 collector 各自重组
         viewModelScope.launch {
@@ -83,7 +86,13 @@ class TasksViewModel : ViewModel() {
         }
     }
 
-    fun save(task: Task) = viewModelScope.launch { repo.create(task) }
+    fun save(task: Task) = viewModelScope.launch { repo.create(task); loadTally() }
+
+    /** 每日任务汇总（逾期/已完成）刷新。 */
+    private fun loadTally() = viewModelScope.launch {
+        val t = runCatching { repo.dailyTally() }.getOrDefault(com.infinite.progress.data.model.DailyTally())
+        _ui.update { it.copy(dailyTally = t) }
+    }
 
     /** 语音/文本解析出来的批量建任务。 */
     fun createTasks(items: List<com.infinite.progress.util.ParsedTask>) = viewModelScope.launch {
@@ -102,6 +111,7 @@ class TasksViewModel : ViewModel() {
     }
     fun complete(id: String) = viewModelScope.launch {
         repo.complete(id)
+        loadTally()
         maybeCelebrate()
     }
 
@@ -115,7 +125,7 @@ class TasksViewModel : ViewModel() {
             com.infinite.progress.ui.component.CompletionFxBus.triggerFireworks()
         }
     }
-    fun uncomplete(id: String) = viewModelScope.launch { repo.uncomplete(id) }
+    fun uncomplete(id: String) = viewModelScope.launch { repo.uncomplete(id); loadTally() }
 
     /** 撤回完成：今天的时间任务直接撤回；非今天的任务先弹二次确认。 */
     fun requestUndo(id: String) {
@@ -129,7 +139,7 @@ class TasksViewModel : ViewModel() {
 
     fun confirmUndo() {
         val t = _ui.value.pendingUndo ?: return
-        viewModelScope.launch { repo.uncomplete(t.id) }
+        viewModelScope.launch { repo.uncomplete(t.id); loadTally() }
         _ui.update { it.copy(pendingUndo = null) }
     }
 

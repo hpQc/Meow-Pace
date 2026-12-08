@@ -56,6 +56,15 @@ data class Settings(
     val metronomeBeats: Int = 4,
     val metronomeNoteValue: Int = 4,
     val metronomeSubdivision: Int = 1,
+    // 番茄钟（更多 → 番茄闹钟）：时长与提醒开关，随时长改下一阶段生效
+    val pomodoroFocusMinutes: Int = 25,
+    val pomodoroShortBreakMinutes: Int = 5,
+    val pomodoroLongBreakMinutes: Int = 15,
+    val pomodoroLongBreakInterval: Int = 4,
+    val pomodoroDailyGoal: Int = 8,
+    val pomodoroAutoStartNext: Boolean = false,
+    val pomodoroSoundEnabled: Boolean = true,
+    val pomodoroVibrationEnabled: Boolean = true,
     // 留言板登录后的 GitHub 身份（用于首页右上角头像/用户名，避免每次重新请求）
     val githubLogin: String? = null,
     val githubAvatar: String? = null,
@@ -118,6 +127,11 @@ class SettingsRepository(private val context: Context) {
     private val _loaded = MutableStateFlow(false)
     val loaded: StateFlow<Boolean> = _loaded.asStateFlow()
 
+    /** 同步快照：番茄钟控制器在后台线程要读时长配置，等不到 Flow 的第一次发射。 */
+    @Volatile
+    var cached: Settings = Settings()
+        private set
+
     private object K {
         val THEME = stringPreferencesKey("theme_mode")
         val NIGHT = stringPreferencesKey("night_mode")
@@ -134,6 +148,14 @@ class SettingsRepository(private val context: Context) {
         val METRO_BEATS = intPreferencesKey("metronome_beats")
         val METRO_NOTE = intPreferencesKey("metronome_note_value")
         val METRO_SUB = intPreferencesKey("metronome_subdivision")
+        val POMO_FOCUS = intPreferencesKey("pomodoro_focus_minutes")
+        val POMO_SHORT = intPreferencesKey("pomodoro_short_break_minutes")
+        val POMO_LONG = intPreferencesKey("pomodoro_long_break_minutes")
+        val POMO_INTERVAL = intPreferencesKey("pomodoro_long_break_interval")
+        val POMO_GOAL = intPreferencesKey("pomodoro_daily_goal")
+        val POMO_AUTO = booleanPreferencesKey("pomodoro_auto_start_next")
+        val POMO_SOUND = booleanPreferencesKey("pomodoro_sound_enabled")
+        val POMO_VIB = booleanPreferencesKey("pomodoro_vibration_enabled")
         val GH_LOGIN = stringPreferencesKey("github_login")
         val GH_AVATAR = stringPreferencesKey("github_avatar")
         val GH_NAME = stringPreferencesKey("github_name")
@@ -180,6 +202,14 @@ class SettingsRepository(private val context: Context) {
             metronomeBeats = p[K.METRO_BEATS] ?: 4,
             metronomeNoteValue = p[K.METRO_NOTE] ?: 4,
             metronomeSubdivision = p[K.METRO_SUB] ?: 1,
+            pomodoroFocusMinutes = p[K.POMO_FOCUS] ?: 25,
+            pomodoroShortBreakMinutes = p[K.POMO_SHORT] ?: 5,
+            pomodoroLongBreakMinutes = p[K.POMO_LONG] ?: 15,
+            pomodoroLongBreakInterval = p[K.POMO_INTERVAL] ?: 4,
+            pomodoroDailyGoal = p[K.POMO_GOAL] ?: 8,
+            pomodoroAutoStartNext = p[K.POMO_AUTO] ?: false,
+            pomodoroSoundEnabled = p[K.POMO_SOUND] ?: true,
+            pomodoroVibrationEnabled = p[K.POMO_VIB] ?: true,
             githubLogin = p[K.GH_LOGIN],
             githubAvatar = p[K.GH_AVATAR],
             githubName = p[K.GH_NAME],
@@ -196,7 +226,7 @@ class SettingsRepository(private val context: Context) {
             omikujiPityThreshold = p[K.OMI_THRESH] ?: 10,
             omikujiSound = p[K.OMI_SOUND] ?: true,
             omikujiVibrate = p[K.OMI_VIB] ?: true,
-        )
+        ).also { cached = it }
     }
 
     suspend fun snapshot(): Settings = settings.first()
@@ -233,6 +263,27 @@ class SettingsRepository(private val context: Context) {
             p[K.METRO_NOTE] = noteValue
             p[K.METRO_SUB] = subdivision
         }
+
+    /** 记住番茄钟设置（时长 / 间隔 / 目标 / 自动开始 / 提醒）。 */
+    suspend fun savePomodoro(
+        focusMinutes: Int,
+        shortBreakMinutes: Int,
+        longBreakMinutes: Int,
+        longBreakInterval: Int,
+        dailyGoal: Int,
+        autoStartNext: Boolean,
+        soundEnabled: Boolean,
+        vibrationEnabled: Boolean,
+    ) = context.appDataStore.edit { p ->
+        p[K.POMO_FOCUS] = focusMinutes.coerceIn(1, 180)
+        p[K.POMO_SHORT] = shortBreakMinutes.coerceIn(1, 60)
+        p[K.POMO_LONG] = longBreakMinutes.coerceIn(1, 120)
+        p[K.POMO_INTERVAL] = longBreakInterval.coerceIn(2, 12)
+        p[K.POMO_GOAL] = dailyGoal.coerceIn(1, 40)
+        p[K.POMO_AUTO] = autoStartNext
+        p[K.POMO_SOUND] = soundEnabled
+        p[K.POMO_VIB] = vibrationEnabled
+    }
 
     /** 留言板登录后缓存 GitHub 身份（首页右上角展示）。 */
     suspend fun saveGitHubProfile(login: String, name: String?, avatar: String) =
@@ -289,6 +340,14 @@ class SettingsRepository(private val context: Context) {
         p[K.METRO_BEATS] = s.metronomeBeats
         p[K.METRO_NOTE] = s.metronomeNoteValue
         p[K.METRO_SUB] = s.metronomeSubdivision
+        p[K.POMO_FOCUS] = s.pomodoroFocusMinutes
+        p[K.POMO_SHORT] = s.pomodoroShortBreakMinutes
+        p[K.POMO_LONG] = s.pomodoroLongBreakMinutes
+        p[K.POMO_INTERVAL] = s.pomodoroLongBreakInterval
+        p[K.POMO_GOAL] = s.pomodoroDailyGoal
+        p[K.POMO_AUTO] = s.pomodoroAutoStartNext
+        p[K.POMO_SOUND] = s.pomodoroSoundEnabled
+        p[K.POMO_VIB] = s.pomodoroVibrationEnabled
         s.githubLogin?.let { p[K.GH_LOGIN] = it }
         s.githubAvatar?.let { p[K.GH_AVATAR] = it }
         s.githubName?.let { p[K.GH_NAME] = it }

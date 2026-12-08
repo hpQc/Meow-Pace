@@ -178,7 +178,7 @@ fun TasksScreen(vm: TasksViewModel = viewModel()) {
                         )
                     }
                 } else {
-                    item { TaskGroup("每日任务", ui.daily, vm, onEdit = { editing = it }, onChangeTime = { changingTime = it }) }
+                    item { DailySummaryCard(ui.dailyTally) }
                     item { TaskGroup("逾期", ui.overdue, vm, onEdit = { editing = it }, onChangeTime = { changingTime = it }) }
                     item { TaskGroup("未来", ui.future, vm, onEdit = { editing = it }, onChangeTime = { changingTime = it }) }
                     item { TaskGroup("已完成", ui.completed, vm, onEdit = { editing = it }, onChangeTime = { changingTime = it }) }
@@ -686,6 +686,31 @@ private fun Top5Row(slot: Int, initial: String, onCommit: (Int, String) -> Unit)
         )
     }
 }
+/** 每日任务汇总：只显示逾期 / 已完成 两个累计数字（逾期不可撤销；已完成=应完成-逾期 反推）。 */
+@Composable
+private fun DailySummaryCard(tally: com.infinite.progress.data.model.DailyTally) {
+    CollapsibleSection(
+        title = "每日任务",
+        subtitle = "逾期 ${tally.overdue} · 已完成 ${tally.completed}",
+        initiallyExpanded = false,
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                "逾期 ${tally.overdue} 次（累计，不可撤销）  ·  已完成 ${tally.completed} 次",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Text(
+                "今天没做的每日任务会进「今天打卡」打卡；到次日仍没做，记 1 次逾期。已完成＝应完成−逾期。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
 @Composable
 private fun TaskGroup(
     title: String,
