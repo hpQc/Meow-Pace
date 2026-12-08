@@ -70,7 +70,7 @@ fun WorkoutScreen(vm: WorkoutViewModel = viewModel()) {
     val ui by vm.ui.collectAsStateWithLifecycle()
     // 正在计时的动作 id（只在切换动作时变），用来把计时器内联进对应动作卡
     val activeId by vm.activeId.collectAsStateWithLifecycle()
-    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val listState = com.infinite.progress.ui.nav.rememberTabLazyState("feature3:workout")
     ScrollToTopEffect(listState)
     // 开始计时后自动滚到该动作卡：不用再手动往下拉一步
     androidx.compose.runtime.LaunchedEffect(activeId) {

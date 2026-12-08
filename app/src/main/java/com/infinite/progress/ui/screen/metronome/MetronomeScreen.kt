@@ -96,7 +96,7 @@ fun MetronomeScreen(vm: MetronomeViewModel = viewModel()) {
                 }
             }
         } else {
-            val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+            val listState = com.infinite.progress.ui.nav.rememberTabLazyState("feature3:metronome")
             ScrollToTopEffect(listState)
             Box(Modifier.fillMaxSize()) {
             LazyColumn(
