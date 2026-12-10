@@ -5,6 +5,7 @@ package com.infinite.progress.ui.screen.settings
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -24,7 +25,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.foundation.lazy.items
+import com.infinite.progress.util.CatOverlayController
+import com.infinite.progress.util.CatUsage
+import com.infinite.progress.util.InstalledApp
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -47,6 +53,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,6 +71,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.infinite.progress.data.GiscusConfig
+import com.infinite.progress.data.DebugConfig
 import com.infinite.progress.data.HomeModule
 import com.infinite.progress.data.CompleteEffect
 import com.infinite.progress.data.NightMode
@@ -74,7 +82,10 @@ import com.infinite.progress.ui.component.SettingSliderRow
 import com.infinite.progress.ui.component.SettingSwitchRow
 import com.infinite.progress.ui.component.SettingsGroup
 import com.infinite.progress.ui.icons.AppIcons
+import com.infinite.progress.util.AppRestart
+import com.infinite.progress.util.DebugReport
 import java.io.File
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -155,6 +166,7 @@ fun SettingsScreen(onBack: () -> Unit, vm: SettingsViewModel = viewModel()) {
                 }
             }
             item { GitHubAccountGroup(s, vm) }
+            item { CatGroup() }
             item { HomeModuleGroup(s, vm) }
             item {
                 SettingsGroup("数据") {
@@ -178,6 +190,7 @@ fun SettingsScreen(onBack: () -> Unit, vm: SettingsViewModel = viewModel()) {
                 }
             }
             item { CacheGroup(s, vm) }
+            item { DebugGroup(vm) }
             item { AboutGroup(vm.versionName) { showGiscus = true } }
         }
     }
@@ -418,8 +431,131 @@ private fun CacheGroup(s: Settings, vm: SettingsViewModel) {
         )
         TextButton(onClick = {
             runCatching { File(context.cacheDir, "image_cache").deleteRecursively() }
+            // 顺手清 WebView 缓存与更新/调试缓存，避免长期累积占空间
+            runCatching { File(context.cacheDir, "WebView").deleteRecursively() }
+            runCatching { File(context.cacheDir, "update").deleteRecursively() }
             vm.clearImageCache {}
-        }) { Text("清除图片缓存") }
+        }) { Text("清除缓存") }
+    }
+}
+
+@Composable
+private fun CatGroup() {
+    val context = LocalContext.current
+    var hasUsage by remember { mutableStateOf(CatUsage.hasUsageAccess(context)) }
+    var hasOverlay by remember { mutableStateOf(CatUsage.canDrawOverlay(context)) }
+    val usageLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { hasUsage = CatUsage.hasUsageAccess(context) }
+    val overlayLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { hasOverlay = CatUsage.canDrawOverlay(context) }
+
+    SettingsGroup("猫猫提醒权限") {
+        Text(
+            "这里只负责申请系统权限。选择要监控的 App、设置每日时长，请到「更多 → 猫猫提醒」里配置。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(vertical = 8.dp),
+        )
+        PermissionRow("使用情况访问权限", hasUsage) { usageLauncher.launch(CatUsage.usageAccessIntent()) }
+        PermissionRow("悬浮窗权限", hasOverlay) { overlayLauncher.launch(CatUsage.overlayPermissionIntent(context)) }
+    }
+}
+
+@Composable
+private fun PermissionRow(label: String, granted: Boolean, onGrant: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        Text(
+            if (granted) "已授权" else "未授权",
+            style = MaterialTheme.typography.bodySmall,
+            color = if (granted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+        )
+        if (!granted) {
+            TextButton(onClick = onGrant) { Text("去授权") }
+        }
+    }
+}
+
+@Composable
+private fun DebugGroup(vm: SettingsViewModel) {
+    val dbg by DebugConfig.state.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var showRestart by remember { mutableStateOf(false) }
+
+    SettingsGroup("开发者 / Debug") {
+        Text(
+            "调试模式：开启后顶部常驻 DEBUG 提示；下方的测试数据库、模拟新版本、导出日志等调试功能都需要先打开这个开关才能使用。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(vertical = 8.dp),
+        )
+        SettingSwitchRow(
+            label = "调试模式",
+            subtitle = "顶部显示 DEBUG 标识；下方可切换测试数据库",
+            checked = dbg.enabled,
+            onChange = { on ->
+                val before = DebugConfig.onTestDb
+                DebugConfig.setEnabled(on)
+                // 只要"实际用哪个库"发生变化就提示重启（例如关掉 debug 会从测试库回到真实库）
+                if (DebugConfig.onTestDb != before) showRestart = true
+            },
+        )
+        SettingSwitchRow(
+            label = "使用测试数据库",
+            subtitle = "全新空库 app_test.db，与真实库完全隔离；切换后需要重启 App 生效",
+            checked = dbg.useTestDb,
+            onChange = { on ->
+                val before = DebugConfig.onTestDb
+                DebugConfig.setUseTestDb(on)
+                if (DebugConfig.onTestDb != before) showRestart = true
+            },
+            disabledStateDesc = if (!dbg.enabled) "先开启「调试模式」" else null,
+        )
+        TextButton(enabled = dbg.enabled, onClick = { vm.simulateNewVersion() }) {
+            Text("模拟发现新版本（测试 NEW 提示 / 关于页自动显示）")
+        }
+        TextButton(enabled = dbg.enabled, onClick = {
+            scope.launch {
+                val text = DebugReport.build(context)
+                DebugReport.share(context, text)
+            }
+        }) {
+            Text("导出调试日志（日志+命令，分享给 DSH / Agent 排查）")
+        }
+        Text(
+            if (DebugConfig.onTestDb) "当前：测试数据库（app_test.db）" else "当前：真实数据库（app.db）",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(bottom = 8.dp),
+        )
+    }
+
+    if (showRestart) {
+        AlertDialog(
+            onDismissRequest = { showRestart = false },
+            title = { Text("需要重启生效") },
+            text = {
+                Text(
+                    "切换数据库要重新打开 SQLite，无法在运行中热切换（避免两个库互相干扰、损坏数据）。" +
+                        "现在重启 App，重启后就会使用新的数据库。",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showRestart = false
+                    AppRestart.restart(context)
+                }) { Text("立即重启") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRestart = false }) { Text("稍后") }
+            },
+        )
     }
 }
 

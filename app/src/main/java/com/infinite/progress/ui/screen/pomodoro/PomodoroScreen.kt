@@ -64,6 +64,18 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.Lifecycle
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleEventObserver
@@ -130,6 +142,13 @@ fun PomodoroScreen(onBack: () -> Unit) {
     val settings by vm.settings.collectAsStateWithLifecycle()
     val streak by vm.streak.collectAsStateWithLifecycle()
 
+    // 无操作进入 OLED 纯黑省电模式
+    val idleEnabled = settings.idleBlackEnabled
+    val idleSeconds = settings.idleBlackSeconds
+    var idleBlack by remember { mutableStateOf(false) }
+    var lastTouchAt by remember { mutableLongStateOf(android.os.SystemClock.elapsedRealtime()) }
+    var resumed by remember { mutableStateOf(true) }
+
     var showTaskPicker by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showInterrupt by remember { mutableStateOf(false) }
@@ -152,14 +171,60 @@ fun PomodoroScreen(onBack: () -> Unit) {
         if (!granted) notifyPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 
-    // 回到前台校准一次：期间可能已经到点
+    // 回到前台校准一次：期间可能已经到点；同时重置"无操作"计时，避免放着不动进黑屏后切回来仍黑。
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) vm.refresh()
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    resumed = true
+                    lastTouchAt = android.os.SystemClock.elapsedRealtime()
+                    vm.refresh()
+                }
+                Lifecycle.Event.ON_PAUSE -> {
+                    resumed = false
+                    idleBlack = false
+                }
+                else -> {}
+            }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // 静止计时：只有停留本页（RESUMED）且无操作达到设定秒数才进入纯黑。
+    LaunchedEffect(idleEnabled, idleSeconds, resumed) {
+        if (!idleEnabled || !resumed) {
+            idleBlack = false
+            return@LaunchedEffect
+        }
+        while (true) {
+            kotlinx.coroutines.delay(500)
+            val idleFor = android.os.SystemClock.elapsedRealtime() - lastTouchAt
+            if (!idleBlack && idleFor >= idleSeconds * 1000L) idleBlack = true
+        }
+    }
+
+    // 纯黑时把系统状态栏/导航栏也隐藏，让整块屏都是黑（更省电、避免状态栏图标烧屏）；退出时恢复。
+    val activity = remember(context) { context.findActivityOrNull() }
+    DisposableEffect(idleBlack) {
+        val window = activity?.window
+        if (window != null) {
+            val controller = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
+            if (idleBlack) {
+                controller.systemBarsBehavior =
+                    androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                controller.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+            } else {
+                controller.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+            }
+        }
+        onDispose {
+            window?.let {
+                androidx.core.view.WindowCompat.getInsetsController(it, it.decorView)
+                    .show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+            }
+        }
     }
 
     val session = snapshot.session
@@ -176,6 +241,22 @@ fun PomodoroScreen(onBack: () -> Unit) {
     }
     DisposableEffect(Unit) { onDispose { PomodoroAmbient.stop() } }
 
+    Box(
+        Modifier
+            .fillMaxSize()
+            // 任意触摸（按下）都算"有操作"：重置静止计时，并在纯黑时立即退出。
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val e = awaitPointerEvent(PointerEventPass.Initial)
+                        if (e.changes.any { it.pressed }) {
+                            lastTouchAt = android.os.SystemClock.elapsedRealtime()
+                            if (idleBlack) idleBlack = false
+                        }
+                    }
+                }
+            },
+    ) {
     Scaffold(
         topBar = {
             TopAppBar(
@@ -453,12 +534,101 @@ fun PomodoroScreen(onBack: () -> Unit) {
             },
         )
     }
+
+        if (idleBlack) IdleBlackOverlay(remainingMs = remaining)
+    }
 }
 
 private enum class ConfirmKind { FINISH, SKIP }
 
+private fun android.content.Context.findActivityOrNull(): android.app.Activity? {
+    var c: android.content.Context? = this
+    while (c is android.content.ContextWrapper) {
+        if (c is android.app.Activity) return c
+        c = c.baseContext
+    }
+    return c as? android.app.Activity
+}
+
 /** 记录打断后的三个去向（第一版 3.3：继续专注 / 转为休息 / 结束本次专注）。 */
 private enum class InterruptAction { CONTINUE, TO_BREAK, END }
+
+/**
+ * OLED 纯黑省电层：铺满纯黑，画几团缓慢移动的暗淡微光（防烧屏），并**保留剩余时间显示**。
+ * 时间数字本身也做缓慢漂移，避免长期固定在一点烧屏。
+ * 退出由外层 pointerInput 处理（本层不消费触摸事件）。
+ */
+@Composable
+private fun IdleBlackOverlay(remainingMs: Long) {
+    val transition = rememberInfiniteTransition(label = "idleGlow")
+    val phase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = (2 * Math.PI).toFloat(),
+        animationSpec = infiniteRepeatable(tween(24000, easing = LinearEasing)),
+        label = "idlePhase",
+    )
+    // 时间数字的缓慢漂移（小范围来回移动，防烧屏又不晃眼）
+    val driftX by transition.animateFloat(
+        initialValue = -22f,
+        targetValue = 22f,
+        animationSpec = infiniteRepeatable(tween(13000, easing = LinearEasing), RepeatMode.Reverse),
+        label = "idleDx",
+    )
+    val driftY by transition.animateFloat(
+        initialValue = -16f,
+        targetValue = 16f,
+        animationSpec = infiniteRepeatable(tween(9000, easing = LinearEasing), RepeatMode.Reverse),
+        label = "idleDy",
+    )
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .zIndex(20f),
+    ) {
+        Canvas(Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            // 三团微光按不同相位/速度做 Lissajous 漂移，位置一直在变，避免像素长期静止。
+            val blobs = listOf(
+                Triple(0.30f, 0.34f, 1.0f),
+                Triple(0.70f, 0.60f, 1.35f),
+                Triple(0.50f, 0.80f, 0.7f),
+            )
+            blobs.forEachIndexed { i, (bx, by, speed) ->
+                val t = phase * speed + i * 1.7f
+                val cx = w * (bx + 0.18f * cos(t))
+                val cy = h * (by + 0.14f * sin(t * 0.8f))
+                val r = w.coerceAtMost(h) * (0.16f + 0.03f * sin(t * 1.3f))
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color(0xFF12261C), Color.Black),
+                        center = Offset(cx, cy),
+                        radius = r,
+                    ),
+                    radius = r,
+                    center = Offset(cx, cy),
+                )
+            }
+            // 一个更小、更暗的游动点，进一步打散静止像素
+            val dx = w * (0.5f + 0.42f * cos(phase * 0.5f))
+            val dy = h * (0.5f + 0.42f * sin(phase * 0.37f))
+            drawCircle(Color(0xFF1B3327), radius = w * 0.012f, center = Offset(dx, dy))
+        }
+        // 剩余时间：纯黑上也保留可读的暗绿色数字（OLED 上低亮度、且缓慢漂移防烧屏）
+        Text(
+            text = formatClock(remainingMs),
+            style = MaterialTheme.typography.displayLarge,
+            color = Color(0xFF5B8C74),
+            modifier = Modifier
+                .align(Alignment.Center)
+                .graphicsLayer {
+                    translationX = driftX
+                    translationY = driftY
+                },
+        )
+    }
+}
 
 private fun nextStepHint(session: PomodoroSession, snapshot: PomodoroSnapshot): String {
     val cfg = snapshot.config
@@ -932,6 +1102,23 @@ private fun SettingsDialog(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 8.dp),
                 )
+                SwitchRow("无操作进入纯黑省电", draft.idleBlackEnabled) { draft = draft.copy(idleBlackEnabled = it) }
+                if (draft.idleBlackEnabled) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(30, 60, 120).forEach { secs ->
+                            FilterChip(
+                                selected = draft.idleBlackSeconds == secs,
+                                onClick = { draft = draft.copy(idleBlackSeconds = secs) },
+                                label = { Text("${secs}秒", style = MaterialTheme.typography.labelSmall) },
+                            )
+                        }
+                    }
+                    Text(
+                        "停留本页且无操作超过所选时间后整页变纯黑，只留缓慢移动的微光（OLED 省电、防烧屏）；点一下屏幕即可恢复。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         },
         confirmButton = { TextButton(onClick = { onSave(draft) }) { Text("保存") } },

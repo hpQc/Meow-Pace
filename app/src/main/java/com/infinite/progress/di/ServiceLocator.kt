@@ -1,6 +1,7 @@
 package com.infinite.progress.di
 
 import android.content.Context
+import com.infinite.progress.data.DebugConfig
 import com.infinite.progress.data.ExportImportManager
 import com.infinite.progress.data.GiscusRepository
 import com.infinite.progress.data.GitHubProfileRepository
@@ -50,33 +51,22 @@ object ServiceLocator {
         private set
 
     /** 番茄钟控制器：App 级单例，页面销毁不影响计时（第一版 7 节 / 第二版 4.3）。 */
-    lateinit var pomodoroController: PomodoroController
-        private set
+    @Volatile
+    private var pomodoro: PomodoroController? = null
 
-    /** App 私有目录（数据页读 app.db 大小用）。 */
-    lateinit var filesDir: String
-        private set
+    /**
+     * 番茄钟控制器现在存 SQLite，构造时会立刻读一次状态；所以必须在 [NativeBridge.initDb] 之后再创建。
+     * 由 AppBootstrap 在打开数据库后调用 [ensurePomodoro]；页面访问时若还没建也兜底创建。
+     */
+    val pomodoroController: PomodoroController
+        get() = pomodoro ?: ensurePomodoro()
 
-    /** 全局 Context（通知/组件刷新用）。 */
-    lateinit var appContext: Context
-        private set
-
-    fun init(context: Context) {
-        val app = context.applicationContext
-        appContext = app
-        filesDir = app.filesDir.absolutePath
-        appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        taskRepository = RustTaskRepository(appScope)
-        settingsRepository = SettingsRepository(app)
-        giscusRepository = GiscusRepository(app)
-        exportImportManager = ExportImportManager(app, settingsRepository)
-        practiceRepository = RustPracticeRepository()
-        workoutRepository = RustWorkoutRepository()
-        gitHubProfileRepository = GitHubProfileRepository(settingsRepository)
-        top5Repository = RustTop5Repository()
-        omikujiRepository = RustOmikujiRepository()
-        statsRepository = StatsRepository()
-        pomodoroController = PomodoroController(
+    @Synchronized
+    fun ensurePomodoro(): PomodoroController {
+        pomodoro?.let { return it }
+        val app = appContext
+        val controller = PomodoroController(
+            // 文件只作为旧 pomodoro.json 的一次性迁移来源；新数据都在 app.db 里。
             store = PomodoroStore(File(app.filesDir, "pomodoro.json")),
             scope = appScope,
             configProvider = { settingsRepository.cached.toPomodoroConfig() },
@@ -90,6 +80,37 @@ object ServiceLocator {
                     vibrate = s.pomodoroVibrationEnabled,
                 )
             },
-        ).also { it.startTicker() }
+        )
+        controller.startTicker()
+        pomodoro = controller
+        return controller
+    }
+
+    /** App 私有目录（数据页读 app.db 大小用）。 */
+    lateinit var filesDir: String
+        private set
+
+    /** 全局 Context（通知/组件刷新用）。 */
+    lateinit var appContext: Context
+        private set
+
+    fun init(context: Context) {
+        val app = context.applicationContext
+        // 必须最先初始化：后面选数据库文件 / 番茄钟落盘文件都要读它。
+        DebugConfig.init(app)
+        appContext = app
+        filesDir = app.filesDir.absolutePath
+        appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        taskRepository = RustTaskRepository(appScope)
+        settingsRepository = SettingsRepository(app)
+        giscusRepository = GiscusRepository(app)
+        exportImportManager = ExportImportManager(app, settingsRepository)
+        practiceRepository = RustPracticeRepository()
+        workoutRepository = RustWorkoutRepository()
+        gitHubProfileRepository = GitHubProfileRepository(settingsRepository)
+        top5Repository = RustTop5Repository()
+        omikujiRepository = RustOmikujiRepository()
+        statsRepository = StatsRepository()
+        // 番茄钟控制器延迟到数据库打开后再创建（见 ensurePomodoro / AppBootstrap）。
     }
 }

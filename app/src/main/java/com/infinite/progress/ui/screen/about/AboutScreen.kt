@@ -26,6 +26,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,9 +38,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.infinite.progress.BuildConfig
 import com.infinite.progress.R
 import com.infinite.progress.data.Updater
+import com.infinite.progress.di.ServiceLocator
 import com.infinite.progress.ui.component.CollapsibleSection
 import com.infinite.progress.ui.icons.AppIcons
 import kotlinx.coroutines.launch
@@ -49,149 +52,150 @@ private data class VersionEntry(val version: String, val date: String, val items
 /** 每次版本都记一笔，条目尽量短；关于页折叠展示，不占篇幅。 */
 private val VersionLog = listOf(
     VersionEntry(
+        "0.4.7", "12-10",
+        listOf(
+            "设置新增「开发者 / Debug」模式：开启后顶部显示 DEBUG 提示，支持切换到独立的空测试数据库（重启生效，与日常数据完全隔离），还能导出设备信息、日志与常用命令方便排查问题",
+            "修复桌面小组件：不再把今天已完成的每日任务重复列进待办，进度统计更准确，次日没打开 App 也能正常刷新今日任务",
+            "番茄钟新增 OLED 纯黑省电模式：停留本页且无操作超过设定时间（可选 30/60/120 秒，可关闭）后整页变纯黑，仅保留低亮度倒计时（数字与微光缓慢移动防烧屏），轻触屏幕即可恢复",
+            "番茄钟记录与统计升级：到点即刻保存不丢记录；历史明细清理后，长期统计（番茄数、专注时长、完成率）依然完整保留，用久了也流畅不卡顿",
+            "关于页更新更省心：首页出现 NEW 提示时，点进关于页会自动展示新版本与下载入口，不用再手动点检查",
+            "调整首页 NEW 徽标位置：移到「今日工作台」标题右侧垂直居中，不再和右上角头像挤在一起",
+            "优化页面转场与回顶手感：进入二级页改为整页推入，返回反向跟手、快速松手也有顺滑收尾；双击底栏回顶全程匀速平滑，不再顿一下",
+            "新增「猫猫提醒」与统计联动：支持在设置申请权限、在更多页配置受限应用与时长（按今日用时排序，不能选自己），连续超时会弹出全屏猫猫视频通话来拦截（挂断回桌面、退出自动清理缓存）；数据页新增番茄钟区间汇总、猫猫提醒今日已用与缓存大小，清理缓存也会一并清理网页与更新缓存",
+        ),
+    ),
+    VersionEntry(
         "0.4.6", "12-08",
         listOf(
-            "每日任务次日结算：每次打卡生成一条永久「已完成」记录，次日照样在「已完成」里看得到当天，过去的每日任务不再直接消失",
-            "长期任务只在结束日计入首页「今日要完成」数量，中间几天不再虚增",
-            "新建每日任务可选「开始日期」；开始日设成明天的每日任务不再跑到今天打卡里（移到「未来」）",
-            "底栏「双击当前 Tab 图标」平滑回到顶部；右下角「回到顶部」按钮改为平滑动画；首页顶部下拉刷新「今日工作台」",
-            "底栏进出改平滑动画，修点右下角 GitHub 留言板时底栏「先闪一下」的问题",
-            "修夜间模式下「练习」「更多」页主标题看不见",
-            "数据页与首页统计区间新增「全部」，一次看全部记录",
-            "任务详情备注增加「复制」按钮",
-            "更多页新增「番茄闹钟」「猫猫提醒」二级页（入口先放，功能稍后实现）",
-            "小组件重做为 2×2 日/夜双配色，理顺内部内容排布，点整块进 App",
-            "关于页新增「检查更新」（GitHub Releases 自动检测、手动下载安装）；英文名 Meow Pace",
-            "底栏最终：进入二级页改为页面从右往左滑入、直接盖住底栏（不再先消失/同时缩）；预测返回镜像底栏独立、取消时不闪；底部留白只给主 Tab，二级页铺满整屏",
-            "首页下拉刷新重做为自绘可回弹（修偶尔一直转圈）；小组件恢复圆角、按尺寸自适应显示更多任务、修透明占格/卡桌面；留言板延迟创建 WebView 以保留滑入动画",
-            "番茄钟从占位改为完整「任务导向」：选任务专注、番茄计入所选任务、勾选完成、可把大任务内部临时拆成子任务(带备注,全完成才完成原任务)、记录/统计、背景音；记录/统计在顶栏",
-            "每日任务改为逐任务统计：打卡页底部逐任务显示「已完成 X / 逾期 Y」(卡片背景、删除不残留)；逾期累计不可撤销、已完成＝应完成−逾期反推；逾期任务今天完成算入今日、无留白",
-            "首页「今日工作台」新增「NEW」新版本提示（每日最多检测 2 次，点击进关于页）；关于页新增 GitHub 仓库名+链接(外部浏览器)+图标；预测返回预览滚动位置与真实一致(含练习页)",
+            "每日任务支持次日结算：每次打卡都会留下一条永久完成记录，第二天回看依然清楚，过去的打卡不再直接消失",
+            "长期任务只在结束当天计入首页「今日要完成」，中间几天不再虚增待办数量",
+            "新建每日任务支持自选「开始日期」，定在明天的任务会自动归入「未来」，不会提前混进今天打卡里",
+            "交互手感打磨：底栏支持双击平滑回顶，首页顶部支持下拉刷新；进入二级页直接由右侧滑入覆盖底栏，返回手势跟手不闪烁",
+            "修复夜间模式下「练习」与「更多」页主标题看不清的问题",
+            "数据页与首页统计新增「全部」时间区间，随时查看累计数据",
+            "任务详情页的备注支持一键复制",
+            "更多页新增「番茄闹钟」与「猫猫提醒」入口",
+            "重做 2×2 桌面小组件：支持日/夜双配色，按小组件尺寸自适应显示更多任务，点击整块即可打开 App",
+            "关于页新增「检查更新」与 GitHub 仓库入口；正式启用英文名 Meow Pace",
+            "番茄闹钟正式上线：支持关联具体任务专注、一键勾选完成，还能把大任务临时拆成带备注的子任务；自带记录统计与雨声/海浪/风扇背景音",
+            "每日任务升级为逐项统计：打卡页底部清晰展示每个任务的「已完成 / 逾期」次数；逾期任务当天补做也算今日完成",
+            "首页「今日工作台」新增新版本「NEW」提醒，点击直接跳转关于页查看更新",
         ),
     ),
     VersionEntry(
         "0.4.5", "12-06",
         listOf(
-            "设置外观：新增「跟随手机主题」开关（开启后屏蔽日间白/夜间深灰/纯黑）；删除「莫奈」主题按钮，「莫奈动态取色」仅日间白/夜间深灰可开、纯黑禁用",
-            "打卡与待办：底部新增「每日任务」分类（全部每日必做总览）；今天待做的每日必做进入「今天打卡」可打卡，完成进「已完成」（修复完成后残留空白行）",
-            "撤回任务：非今天完成的任务弹二次确认，今天的任务直接撤回",
-            "数据页：日期从「打卡」副标题移到「区间汇总」标题后；区间选择新增「去年」",
-            "四个主页面（首页/打卡待办/练习/更多）新增「回到顶部」浮钮：滚动到一定距离出现、一次性直达顶部、位置统一，打卡页与「新建任务」并排成组",
-            "首页「今日待办」的「文本添加任务」图标改为笔，与打卡页一致",
-            "训练计时器：显示配置的每组时长；点「完成本组」按实际用时对设计时长显示红/绿，休息期把该数字固定显示",
-            "预测返回重做：全局唯一底栏 + 上一页双层跟手滑入；修复慢速返回松手闪回二级页；启用「返回桌面」预测返回（Android 15+）",
-            "二级页不再有底部导航栏留白遮挡内容；主 Tab 返回首页恢复过渡动画",
+            "外观设置调整：新增「跟随手机主题」开关；精简主题选项，保留日间白、夜间深灰与纯黑模式（莫奈动态取色支持在日间与深灰下开启）",
+            "打卡页底部新增「每日任务」总览区，方便查看所有每日必做；待办与已完成自动归类，修复完成后偶发残留空白行的问题",
+            "撤回打卡更防误触：撤回非今天完成的任务会弹出二次确认，当天的任务则直接撤回",
+            "数据页统计区间新增「去年」，优化区间日期显示位置",
+            "四个主页面统一加入右下角「回到顶部」按钮，长列表一键直达顶部",
+            "首页「今日待办」的添加按钮图标与打卡页统一",
+            "训练计时器显示每组预设时长，完成本组后按实际用时快慢显示绿/红提示",
+            "重做返回手势体验：二级页侧滑返回时上一页与底栏跟手滑出，修复松手瞬间闪回的问题；支持 Android 15+ 返回桌面预测动画",
         ),
     ),
     VersionEntry(
         "0.4.5", "12-05",
         listOf(
-            "数据页：「练习」改「音乐练习」并并入节拍器总量；「训练汇总」独立为「运动训练」，去掉副标题时间",
-            "完成反馈：修复快速点击偶发不播放、破碎/溶解闪烁、烟花音被吞且低频听不见",
-            "修复任务拖动只能挪一格、语音输入误报无录音权限、语音/文本加任务输入框文字被遮",
-            "任务排序改用行首拖动手柄；今日待办完成改为保尺寸淡出、列表平滑让位",
-            "每日抽签改用 WebView 接入 omikuji-3d（全屏铺满、跟随主题、去掉十连），抽签按钮放回网页内底部",
-            "修复抽签 WebView 黑屏/暗色标题看不清、抽完自动展开签文；修复预测返回后一级页空白、底栏丢失；完成动效补收尾帧消除残影",
-            "移除语音输入：加任务只保留文本/Markdown 解析，删除录音权限与 VoiceInput 组件",
-            "抽签摇一摇改原生传感器 + 设置开关控制；网页「启用手机震动反馈」接通原生震动（VIBRATE）",
-            "底栏改回单一共享 Shell（只在 4 个主 Tab 显示，避免每页重建跳动）；二级页预测返回时镜像底栏",
-            "任务拖动改为整行长按 + 行内手柄，修复首/末项拖动鬼畜",
-            "拖动改为「按下快照 + 累计位移」：拖动中不重排、松手才落位；去掉行首拖动把柄，直接拖卡片；预测返回镜像底栏按手势进度显示",
+            "数据页调整：「练习」更名为「音乐练习」并计入节拍器时长；「训练汇总」独立为「运动训练」",
+            "优化任务完成反馈：修复快速连续点击时动效或音效偶发丢失、低频烟花声听不清的问题",
+            "改进任务排序与输入体验：长按卡片即可直接拖动排序，松手再落位，拖动过程更跟手；修复输入框文字被遮挡的问题",
+            "今日待办完成动效改为原地淡出、列表平滑让位",
+            "每日抽签升级为 3D 签筒界面：全屏显示并跟随系统明暗主题，支持摇一摇抽签与手机震动反馈，抽完自动展开签文",
+            "精简任务添加方式：专注文本与清单粘贴批量识别，移除语音输入",
         ),
     ),
     VersionEntry(
         "0.4.4", "12-05",
         listOf(
-            "数据页精简：只留区间汇总（打卡/练习/训练）+ 节拍器汇总 + 存储",
-            "首页统计卡去掉点击下钻（及残留死代码）；练习页记住上次的节拍器/运动打卡",
-            "打卡与待办：长期目标、今天打卡可长按拖动排序，顺序同步到首页待办与已完成",
-            "完成任务新增动效（无/破碎/溶解）+ 程序化音效 + 今日全清烟花，均可在设置切换",
-            "修正小组件尺寸：minWidth/minHeight 110dp，真正 2×2（原来 180×160 实际是 3×3）",
-            "灵动岛设置项改为如实说明：第三方需系统白名单，未授权仅普通常驻通知",
+            "精简数据页结构：聚焦展示区间汇总（打卡/练习/训练）、节拍器汇总与本地存储占用",
+            "练习页自动记住上次停留的标签页（节拍器或运动打卡）",
+            "打卡页的「长期目标」与「今天打卡」支持长按拖动排序，并自动同步到首页列表",
+            "新增任务完成反馈设置：支持切换无动效、破碎或溶解效果，搭配专属音效与今日全清烟花",
+            "修正桌面小组件默认尺寸，适配标准 2×2 格子",
+            "完善灵动岛设置说明：如实标注需系统白名单授权，未授权时自动降级为普通常驻通知",
         ),
     ),
     VersionEntry(
         "0.4.3", "12-05",
         listOf(
-            "首页贴片卡片去掉整块大底座，三张卡各自独立 + 各自叠 2 层下沿",
-            "运动打卡页移除训练汇总卡，改到数据页；数据页新增训练汇总卡与节拍器汇总卡",
+            "首页贴片卡片视觉优化：去掉整块大底座，三张卡片独立展示并带有叠层效果",
+            "调整统计卡片布局：将运动打卡页的训练汇总移至数据页，与节拍器汇总统一查看",
         ),
     ),
     VersionEntry(
         "0.4.2", "12-05",
         listOf(
-            "贴片卡片改叠层可切，加本周/本月/今年/自定义区间；数据页与训练汇总同步",
-            "小组件显示 3 条任务 + 进度；留言板跟随明暗主题",
-            "抽签更拟物 + 结果弹窗压暗 + 摇一摇（设置开启）；修复图片缓存过期不生效",
+            "首页贴片卡片支持切换叠层，新增本周、本月、今年与自定义时间区间，与数据页保持同步",
+            "桌面小组件支持显示 3 条待办任务与今日进度；留言板自动跟随明暗主题",
+            "优化每日抽签拟物光影与摇一摇交互；修复图片缓存过期不生效的问题",
         ),
     ),
     VersionEntry(
         "0.4.1", "12-04",
         listOf(
-            "新增每日抽签：程序化竹筒 + 单抽/十连/历史 100 条/重置",
-            "新增数据页（只读）与桌面/负一屏小组件、灵动岛常驻",
-            "移除预测返回开关（平台限制无法真正关闭）；动效开关接管导航与百分比动画",
-            "明日 TOP5 自动保存；运动计时自动滚到动作卡；隔天训练",
+            "新增「每日抽签」功能：支持单抽、十连抽与最近 100 条抽签历史记录",
+            "新增只读「数据」统计页、桌面小组件以及灵动岛常驻通知",
+            "动效总开关全面接管页面切换与百分比跳动动画",
+            "明日 TOP5 支持输入后自动保存；运动计时自动滚动定位到当前动作；新增「隔天做」训练周期",
         ),
     ),
     VersionEntry(
         "0.4.0", "12-04",
         listOf(
-            "包名变更为 top.qwqsky.index，正式签名发布",
-            "任务卡点开显示等级与备注（0.3.6 起）",
+            "启用全新正式包名并配置正式签名发布",
         ),
     ),
     VersionEntry(
         "0.3.6", "12-04",
         listOf(
-            "点任务卡片弹出详情：展示等级与备注，点叉或点空白处自动关闭",
+            "点击任务卡片可弹出详情层，查看任务等级与备注信息",
             "首页今日待办与打卡页的任务卡都能打开详情",
-            "Release 改用正式签名（独立 keystore），可正常发布",
+            "Release 版本切换为正式签名打包",
         ),
     ),
     VersionEntry(
         "0.3.5", "12-04",
         listOf(
-            "默认顺序改为：今日待办 → 热力图 → 贴片卡片",
-            "首页与打卡页支持语音输入 / 粘贴清单批量加任务",
-            "运动打卡支持按周递进计划（第 1 周 1 组、第 2 周 3 组…）",
+            "调整首页默认模块顺序为：今日待办 → 热力图 → 贴片卡片",
+            "首页与打卡页支持粘贴文本清单批量加任务",
+            "运动打卡新增「按周递进计划」，可按周自动递增训练组数",
         ),
     ),
     VersionEntry(
         "0.3.4", "12-04",
         listOf(
-            "首页模块可长按拖动排序（默认：今日待办 → 热力图 → 贴片卡片；工作台固定最上）",
-            "热力图切换改为叠层动效，不再是左右平移",
-            "今日完成百分比改为整数跳动 + 放大回弹",
-            "明日 TOP5 改为单行内联填写，凌晨 4 点才转换",
-            "任务行更紧凑，逾期任务的操作收进菜单",
+            "首页模块支持长按自由拖动调整顺序（今日工作台固定在最上方）",
+            "热力图切换改用平滑叠层过渡，今日完成率支持数字跳动与回弹动效",
+            "明日 TOP5 改为单行直接填写，次日凌晨 4 点自动转为今日待办",
+            "优化任务列表行距，逾期任务的操作统一收纳进更多菜单",
         ),
     ),
     VersionEntry(
         "0.3.3", "12-04",
         listOf(
-            "预测式返回做成开关（默认开）",
-            "显示 GitHub 显示名（QWQ）并可退出关联",
-            "卡片等高；热力图可切打卡/练习/运动",
-            "运动打卡新增训练计时器（自动记组 + 自动休息）",
+            "个人资料支持显示 GitHub 昵称并可随时退出关联",
+            "统一首页卡片高度，热力图支持一键切换打卡、练习与运动数据",
+            "运动打卡新增训练计时器，支持自动计组与自动进入组间休息",
         ),
     ),
     VersionEntry(
         "0.3.2", "12-04",
         listOf(
-            "第 3 页补标题，新增运动打卡（动作/组数/休息/热力图/撤销）",
-            "留言板改为右下角扩散进入",
-            "导出导入支持新表，老备份也能导入",
+            "新增「运动打卡」模块，支持记录动作、组数、休息时间与独立热力图",
+            "备份导入功能兼容旧版本导出的数据包",
         ),
     ),
     VersionEntry(
         "0.3.1", "12-03",
         listOf(
-            "主页改云端仪表盘，适配手机/平板",
-            "打卡页分长期目标与今天打卡，支持改时间区间",
+            "重做主页仪表盘布局，同时适配手机与平板屏幕",
+            "打卡页拆分为「长期目标」与「今天打卡」，并支持自定义统计时间区间",
         ),
     ),
 )
+
 
 private val Licenses = listOf(
     "AndroidX Core / Activity / Lifecycle（Apache-2.0）",
@@ -214,6 +218,12 @@ private val Licenses = listOf(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AboutScreen(versionName: String, onBack: () -> Unit) {
+    // 主页每日检测到新版本时会把版本号写进设置；这里读出来，让关于页无需手动点「检查更新」也能看到。
+    val settings by ServiceLocator.settingsRepository.settings
+        .collectAsStateWithLifecycle(initialValue = null)
+    val today = java.time.LocalDate.now().toString()
+    val knownNewVersion = settings?.let { if (it.updateCheckDate == today) it.newVersionAvailable else null }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -250,7 +260,7 @@ fun AboutScreen(versionName: String, onBack: () -> Unit) {
                     )
                     Text("版本 $versionName", style = MaterialTheme.typography.bodyMedium)
                     Text(
-                        "更新 2026-12-08",
+                        "更新 2026-12-10",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -258,7 +268,7 @@ fun AboutScreen(versionName: String, onBack: () -> Unit) {
                 RepoLink()
             }
 
-            UpdateSection(versionName)
+            UpdateSection(versionName, knownNewVersion)
 
             Text("开发进度", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
             // 只保留最近 5 条：进度越积越多，全列出来会占满整页
@@ -373,10 +383,32 @@ private fun statusText(s: UpdateState): String = when (s) {
 
 /** 关于页的「检查更新」卡片：自动检测 + 手动下载安装（不静默更新）。 */
 @Composable
-private fun UpdateSection(currentVersion: String) {
+private fun UpdateSection(currentVersion: String, knownNewVersion: String?) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var state by remember { mutableStateOf<UpdateState>(UpdateState.Idle) }
+    // 主页当天检测到新版本（NEW）时，进关于页直接以上面已知的版本号作为初始状态，
+    // 不用再手动点「检查更新」。随后后台再联网补全 apk 下载地址。
+    var state by remember(knownNewVersion) {
+        mutableStateOf<UpdateState>(
+            if (knownNewVersion != null && Updater.isNewer(knownNewVersion, currentVersion)) {
+                UpdateState.Available(Updater.ReleaseInfo(knownNewVersion, "", null))
+            } else {
+                UpdateState.Idle
+            },
+        )
+    }
+    var autoTried by remember(knownNewVersion) { mutableStateOf(false) }
+    LaunchedEffect(knownNewVersion) {
+        if (!autoTried && knownNewVersion != null && Updater.isNewer(knownNewVersion, currentVersion)) {
+            autoTried = true
+            Updater.fetchLatest().onSuccess { info ->
+                // 只在仍处于「发现新版本」时补全，避免覆盖用户已经点下的「下载中」等状态。
+                if (Updater.isNewer(info.version, currentVersion) && state is UpdateState.Available) {
+                    state = UpdateState.Available(info)
+                }
+            }
+        }
+    }
 
     Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

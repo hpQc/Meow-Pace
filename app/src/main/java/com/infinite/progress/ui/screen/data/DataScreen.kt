@@ -30,7 +30,10 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.infinite.progress.data.PracticeSummary
+import com.infinite.progress.data.AppJson
+import com.infinite.progress.data.model.PomodoroAgg
 import com.infinite.progress.di.ServiceLocator
+import com.infinite.progress.util.CatUsage
 import com.infinite.progress.rust.NativeBridge
 import com.infinite.progress.ui.component.RangeChips
 import com.infinite.progress.ui.icons.AppIcons
@@ -43,10 +46,22 @@ import java.time.temporal.ChronoUnit
 class DataViewModel : ViewModel() {
     private val statsRepo = ServiceLocator.statsRepository
     private val practiceRepo = ServiceLocator.practiceRepository
+
+    /** 猫猫提醒：选定 App 今天已用 / 上限。 */
+    data class CatAppUsage(val label: String, val pkg: String, val usedMs: Long, val limitMs: Long)
+
+    var catEnabled by mutableStateOf(false)
+        private set
+    var catHasUsage by mutableStateOf(false)
+        private set
+    var catApps by mutableStateOf<List<CatAppUsage>>(emptyList())
+        private set
     /** 节拍器（练习）累计汇总，给数据页的「节拍器汇总」卡用。 */
     var practice by mutableStateOf(PracticeSummary())
         private set
     var dbBytes by mutableStateOf(0L)
+        private set
+    var cacheBytes by mutableStateOf(0L)
         private set
     var schema by mutableStateOf(0)
         private set
@@ -58,15 +73,38 @@ class DataViewModel : ViewModel() {
     private var customSpan: com.infinite.progress.util.DateSpan? = null
     var rangeStats by mutableStateOf(com.infinite.progress.data.model.RangeStats())
         private set
+    /** 番茄钟区间聚合（按天表，长期统计；记录裁剪后仍保留）。 */
+    var pomodoro by mutableStateOf(PomodoroAgg())
+        private set
 
     fun load() = viewModelScope.launch {
         practice = practiceRepo.summary()
         schema = runCatching { NativeBridge.schemaVersion() }.getOrDefault(0)
         dbBytes = runCatching {
-            java.io.File(ServiceLocator.filesDir, "app.db").length()
+            // 跟随 debug 模式：测试库时显示 app_test.db 的大小
+            com.infinite.progress.data.DebugConfig.dbFile(java.io.File(ServiceLocator.filesDir)).length()
+        }.getOrDefault(0L)
+        cacheBytes = runCatching {
+            java.io.File(ServiceLocator.appContext.cacheDir.toString())
+                .walkTopDown().filter { it.isFile }.sumOf { it.length() }
         }.getOrDefault(0L)
         loadRange()
+        loadCat()
         loading = false
+    }
+
+    private suspend fun loadCat() {
+        val ctx = ServiceLocator.appContext
+        val s = runCatching { ServiceLocator.settingsRepository.snapshot() }.getOrNull() ?: return
+        catEnabled = s.catEnabled
+        catHasUsage = CatUsage.hasUsageAccess(ctx)
+        val pkgs = s.catPackages.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+        val labels = s.catPackageLabels.split(',')
+        val limitMs = s.catLimitMinutes * 60_000L
+        catApps = pkgs.mapIndexed { i, p ->
+            val label = labels.getOrNull(i)?.trim()?.takeIf { it.isNotEmpty() } ?: p
+            CatAppUsage(label, p, if (catHasUsage) CatUsage.todayUsageMs(ctx, p) else 0L, limitMs)
+        }
     }
 
     fun setRange(r: com.infinite.progress.util.StatsRange, span: com.infinite.progress.util.DateSpan? = null) {
@@ -78,6 +116,12 @@ class DataViewModel : ViewModel() {
     private suspend fun loadRange() {
         val span = range.span(customSpan)
         rangeStats = statsRepo.range(span.from, span.to)
+        pomodoro = runCatching {
+            AppJson.decodeFromString(
+                PomodoroAgg.serializer(),
+                NativeBridge.pomodoroAggSummary(span.from, span.to),
+            )
+        }.getOrDefault(PomodoroAgg())
     }
 }
 
@@ -172,8 +216,37 @@ fun DataScreen(onBack: () -> Unit, vm: DataViewModel = androidx.lifecycle.viewmo
                 }
             }
             item {
+                val p = vm.pomodoro
+                DataGroup("番茄钟") {
+                    DataRow("番茄数", "${p.focusCount} 个")
+                    DataRow("专注时长", "${p.focusMs / 60000} 分钟")
+                    DataRow("完成率", "${(p.completionRate * 100).toInt()}%")
+                    DataRow("有记录天数", "${p.days} 天")
+                    DataRow("打断次数", "${p.interruptionCount} 次")
+                    p.tasks.firstOrNull()?.let { top ->
+                        DataRow("最多投入", "${top.label} · ${top.focusMs / 60000} 分钟")
+                    }
+                }
+            }
+            item {
+                if (!vm.catEnabled) {
+                    DataGroup("猫猫提醒") { DataRow("状态", "未启用（设置 → 猫猫提醒）") }
+                } else if (!vm.catHasUsage) {
+                    DataGroup("猫猫提醒") { DataRow("状态", "未授权「使用情况访问」") }
+                } else if (vm.catApps.isEmpty()) {
+                    DataGroup("猫猫提醒") { DataRow("状态", "未选择监控的 App") }
+                } else {
+                    DataGroup("猫猫提醒") {
+                        vm.catApps.forEach { a ->
+                            DataRow(a.label, "${a.usedMs / 60000} / ${a.limitMs / 60000} 分钟")
+                        }
+                    }
+                }
+            }
+            item {
                 DataGroup("存储") {
                     DataRow("数据库大小", humanBytes(vm.dbBytes))
+                    DataRow("缓存大小", humanBytes(vm.cacheBytes))
                     DataRow("数据库版本", "v${vm.schema}")
                 }
             }

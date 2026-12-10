@@ -1,6 +1,7 @@
 package com.infinite.progress.ui.component
 
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -9,6 +10,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 
 /**
  * 回顶事件总线：底栏「双击当前 Tab 图标」时触发，当前页面监听后把自己的列表平滑滚到顶部。
@@ -23,6 +25,29 @@ object ScrollToTopBus {
     }
 }
 
+/**
+ * 平滑回顶。
+ *
+ * 为什么不用 [LazyListState.animateScrollToItem]：它在超长列表里会「先顿一下、再继续往上」，
+ * 且总时长随距离线性增长（几百个 item 时非常久）。这里改成按帧匀速 scrollBy：
+ * 每帧上滚约 1/10 视口高度，起步就有速度、连续不断，接近顶部再收尾；极端长列表兜底瞬跳。
+ */
+private suspend fun smoothScrollToTop(state: LazyListState) {
+    if (state.firstVisibleItemIndex == 0 && state.firstVisibleItemScrollOffset == 0) return
+    var guard = 0
+    while ((state.firstVisibleItemIndex > 0 || state.firstVisibleItemScrollOffset > 0) && guard < 240) {
+        guard++
+        val viewport = state.layoutInfo.viewportSize.height
+        val step = (viewport * 0.10f).coerceAtLeast(24f)
+        val consumed = state.scrollBy(-step)
+        if (consumed == 0f) break
+        withFrameNanos { }
+    }
+    if (state.firstVisibleItemIndex > 0 || state.firstVisibleItemScrollOffset > 0) {
+        state.scrollToItem(0)
+    }
+}
+
 /** 页面接收「回顶」事件：双击底栏图标后把该 LazyColumn 平滑滚到顶部。 */
 @Composable
 fun ScrollToTopEffect(listState: LazyListState) {
@@ -34,7 +59,7 @@ fun ScrollToTopEffect(listState: LazyListState) {
         if (tick == handled) return@LaunchedEffect
         handled = tick
         if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
-            listState.animateScrollToItem(0)
+            smoothScrollToTop(listState)
         }
     }
 }

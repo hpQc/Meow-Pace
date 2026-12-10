@@ -186,6 +186,27 @@ data class DailyTaskTally(
     val completed: Int = 0,
 )
 
+/** 番茄钟区间聚合（Rust v16 按天表，记录被裁剪后长期统计仍保留）。 */
+@Serializable
+data class PomodoroTaskShare(
+    val label: String = "",
+    val focusMs: Long = 0L,
+    val focusCount: Int = 0,
+)
+
+@Serializable
+data class PomodoroAgg(
+    val focusCount: Int = 0,
+    val focusMs: Long = 0L,
+    val attempts: Int = 0,
+    val interrupted: Int = 0,
+    val interruptionCount: Int = 0,
+    val days: Int = 0,
+    val tasks: List<PomodoroTaskShare> = emptyList(),
+) {
+    val completionRate: Float get() = if (attempts == 0) 0f else focusCount.toFloat() / attempts
+}
+
 @Serializable
 data class StatsOverview(    val todayCompleted: Int = 0,
     val monthActiveDays: Int = 0,

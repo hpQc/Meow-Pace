@@ -15,6 +15,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -68,6 +69,7 @@ import com.infinite.progress.ui.nav.NavItem
 import com.infinite.progress.ui.nav.Routes
 import com.infinite.progress.ui.nav.WidthClass
 import com.infinite.progress.ui.screen.about.AboutScreen
+import com.infinite.progress.ui.screen.cat.CatReminderScreen
 import com.infinite.progress.ui.screen.data.DataScreen
 import com.infinite.progress.ui.screen.giscus.GiscusScreen
 import com.infinite.progress.ui.screen.home.HomeScreen
@@ -104,6 +106,7 @@ private fun navItemOf(route: String?): NavItem? =
 @Composable
 fun AppNavHost(nav: NavHostController) {
     val motion = LocalMotionEnabled.current
+    val secMs = if (motion) 240 else 120
     val backStack by nav.currentBackStackEntryAsState()
     val route = backStack?.destination?.route
     val tabRoute = navItemOf(route)
@@ -158,6 +161,8 @@ fun AppNavHost(nav: NavHostController) {
                 override fun handleOnBackStarted(backEvent: androidx.activity.BackEventCompat) {
                     val prev = nav.previousBackStackEntry
                     if (prev != null && navItemOf(prev.destination.route) != null) {
+                        pendingPop = false
+                        pendingCancel = false
                         pbEntry = prev
                         pbRoute = prev.destination.route
                         pbProgress = 0f
@@ -176,17 +181,13 @@ fun AppNavHost(nav: NavHostController) {
 
                 override fun handleOnBackPressed() {
                     pendingCancel = false
-                    val prev = nav.previousBackStackEntry
-                    val prevTab = prev?.let { navItemOf(it.destination.route) }
-                    if (prevTab != null) {
-                        pbEntry = prev
-                        pbRoute = prev.destination.route
-                        pbProgress = 1f
-                        pbActive = true
-                    } else if (pbActive) {
-                        pbProgress = 1f
+                    if (pbActive) {
+                        // 预测手势松手：先按最短时长把进度补到 1（避免“快速返回像没动画”），再真正 pop
+                        pendingPop = true
+                    } else {
+                        // 没有手势的普通返回（如系统返回键）：交给 NavHost 的 pop 过渡（整页推回）
+                        nav.popBackStack()
                     }
-                    pendingPop = true
                 }
             }
             backDispatcherOwner.onBackPressedDispatcher.addCallback(lifecycleOwner, cb)
@@ -198,11 +199,25 @@ fun AppNavHost(nav: NavHostController) {
         }
     }
 
-    // 提交：等"进度=1（目标页）"渲染出来一帧后再真正 pop。
+    // 提交：先把进度用最短时长补到 1（快速松手也会有个 200ms 的收尾动画，不会像瞬间跳），
+    // 再等目标页渲染一帧后真正 pop。
     LaunchedEffect(pendingPop) {
         if (pendingPop) {
+            androidx.compose.animation.core.animate(
+                initialValue = pbProgress,
+                targetValue = 1f,
+                animationSpec = tween(
+                    durationMillis = 200,
+                    easing = androidx.compose.animation.core.FastOutSlowInEasing,
+                ),
+            ) { value, _ -> pbProgress = value }
+            // 动画期间若已被取消/又导航走了，不再 pop，避免“开了又没了/卡住”
+            if (!pbActive) {
+                pendingPop = false
+                return@LaunchedEffect
+            }
             withFrameNanos { }
-            if (nav.currentBackStackEntry?.destination?.route == route) nav.popBackStack()
+            if (pbActive && nav.currentBackStackEntry?.destination?.route == route) nav.popBackStack()
             pendingPop = false
         }
     }
@@ -216,10 +231,15 @@ fun AppNavHost(nav: NavHostController) {
     }
 
     // 落回主 Tab 后，A1 预览先整页盖住用满一小段（~200ms）再撤，确保 NavHost 已组合好目标页，绝不露出二级页。
+    // 若手势态还没结束就又导航到了别的页面（快速反复进出），立刻清空预览态，避免卡死/二级页开了又没了。
     LaunchedEffect(route) {
-        if (pbActive && navItemOf(route) != null) {
+        if (!pbActive) return@LaunchedEffect
+        if (navItemOf(route) != null) {
             delay(200)
+            pbActive = false; pbProgress = 0f; pbEntry = null; pbRoute = null; pendingPop = false
+        } else {
             pbActive = false; pbProgress = 0f; pbEntry = null; pbRoute = null
+            pendingPop = false; pendingCancel = false
         }
     }
 
@@ -250,34 +270,45 @@ fun AppNavHost(nav: NavHostController) {
             onDispose { e.lifecycle.removeObserver(obs) }
         }
     }
-    // 主 Tab 底栏：进入二级页时先保持满高，等二级页滑入动画结束（RESUMED）后，再高度收缩下去。
-    val barFullVisible = onMainTab || (tabRoute == null && !entryResumed && wasBarVisible)
+    // 主 Tab 底栏：进入二级页时等二级页动画结束再显示逻辑不变；预测返回过程中真实底栏先隐藏，只留带阴影的预览底栏，
+    // 提交后预览层撤掉的同一帧再瞬时显示真实底栏（无高度动画），做到阴影连续、不割裂。
+    val barFullVisible = !pbActive && (onMainTab || (tabRoute == null && !entryResumed && wasBarVisible))
     SideEffect { wasBarVisible = barFullVisible }
     // 宽屏 NavigationRail 仍按主 Tab / 预测返回决定是否显示
     val barVisible = onMainTab || pbActive
     val barSelected = navItemOf(pbRoute) ?: tabRoute ?: lastMainTab
     val barHeightDp = with(LocalDensity.current) { barHeightPx.toDp() }
+    // 进入二级页时底栏跟着主页面一起向左推走（0→1 屏），返回时一起滑回；预测返回时由预览底栏接管，
+    // 真实底栏用 alpha 隐藏（见下方 graphicsLayer）。
+    val barShiftTarget = if (tabRoute == null) -1f else 0f
+    // 用 Animatable 以便预测返回提交时能 snapTo 归位（不用补滑），避免“返回完成”抖一下
+    val barShift = remember { androidx.compose.animation.core.Animatable(barShiftTarget) }
+    LaunchedEffect(tabRoute, pbActive) {
+        val target = if (tabRoute == null) -1f else 0f
+        if (pbActive) barShift.snapTo(target) else barShift.animateTo(target, tween(secMs))
+    }
 
     if (LocalWindowWidthClass.current == WidthClass.Compact) {
         Box(Modifier.fillMaxSize()) {
-            // 底栏画在内容「下面」：二级页滑入时会直接盖住它（像正常推入）；主 Tab 靠底部留白露出底栏。
-            AnimatedVisibility(
-                visible = barFullVisible,
-                enter = expandVertically(animationSpec = tween(if (motion) 240 else 0)),
-                exit = shrinkVertically(animationSpec = tween(if (motion) 260 else 0)),
-                modifier = Modifier.align(Alignment.BottomCenter),
+            // 底栏画在内容「下面」：二级页滑入时会直接盖住它；主 Tab 靠底部留白露出底栏。
+            // 关键：底栏始终组合、不做高度/显隐动画，预测返回时只用 alpha 隐藏真实底栏（预览底栏代替），
+            // 松手后同一帧 alpha=1 接上，避免任何“重新长出/补阴影”的割裂或闪帧。
+            Box(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .graphicsLayer {
+                        alpha = if (pbActive) 0f else 1f
+                        translationX = barShift.value * widthPx
+                    }
+                    .onSizeChanged { if (it.height > 0) barHeightPx = it.height.toFloat() },
             ) {
-                Box(
-                    Modifier.onSizeChanged { if (it.height > 0) barHeightPx = it.height.toFloat() },
-                ) {
-                    FloatingCapsuleBar(
-                        selected = barSelected,
-                        onSelect = { nav.switchTab(it.route) },
-                        onAdd = { nav.navigate(Routes.GISCUS) },
-                        motionEnabled = motion,
-                        onReselect = onReselect,
-                    )
-                }
+                FloatingCapsuleBar(
+                    selected = barSelected,
+                    onSelect = { nav.switchTab(it.route) },
+                    onAdd = { nav.navigate(Routes.GISCUS) },
+                    motionEnabled = motion,
+                    onReselect = onReselect,
+                )
             }
             // 预测返回的镜像底栏（二级页返回主 Tab 的手势预览）：瞬时渲染、只按进度水平滑动，
             // 不做高度动画——这样"往回滑一半又取消"时不会出现底栏闪一下再消失。
@@ -380,15 +411,17 @@ private fun TabContent(route: String, nav: NavHostController) {
 
 @Composable
 private fun AppNavGraph(nav: NavHostController, motion: Boolean, instantPop: Boolean, barHeight: Dp) {
+    // 二级页与主页面「整页推入」：两页各移动一屏，中途屏幕正好一半 A、一半 B。
+    // 进入与返回用同一时长，保证观感一致、不闪。
+    val secMs = if (motion) 240 else 120
     NavHost(
         navController = nav,
         startDestination = Routes.HOME,
-        // 一级 Tab 轻缩放淡入（只作用于内容）。进入二级页改为"从右往左滑入"，与预测返回
-        // （把主界面从左往右拉回）方向搭配；同时旧页保持不动、被新页盖住，避免旧页/底色提前消失。
+        // 一级 Tab 之间保持轻缩放淡入；进入二级页改为「整页推入」：A 向左滑出，B 从右侧滑入。
         enterTransition = {
             val targetSecondary = navItemOf(targetState.destination.route) == null
             if (targetSecondary) {
-                if (motion) slideInHorizontally(tween(240)) { it } + fadeIn(tween(240)) else EnterTransition.None
+                slideInHorizontally(tween(secMs)) { it }
             } else {
                 if (motion) fadeIn(tween(180)) + scaleIn(tween(220), initialScale = 0.97f) else fadeIn(tween(0))
             }
@@ -396,20 +429,29 @@ private fun AppNavGraph(nav: NavHostController, motion: Boolean, instantPop: Boo
         exitTransition = {
             val targetSecondary = navItemOf(targetState.destination.route) == null
             if (targetSecondary) {
-                // 推入二级页时旧页保持不动，让新页从右滑入盖住它（不淡出、不露出底层）
-                ExitTransition.None
+                // 主页面整页向左滑出，形成「A 退、B 进」的推入；中途一人一半
+                slideOutHorizontally(tween(secMs)) { -it }
             } else if (motion) {
                 fadeOut(tween(110))
             } else {
                 fadeOut(tween(0))
             }
         },
-        // 普通返回（主 Tab 之间、回到首页）保留淡入淡出；预测返回提交(instantPop)时用 0，避免与自绘双层叠加闪帧。
+        // 返回：从二级页回主 Tab 用「整页推入」反向；主 Tab 之间（如 更多→首页，会 pop 回起始页）用和进入一致的轻缩放淡入。
+        // 预测返回提交(instantPop)由手势驱动，仍用 0，避免与自绘双层叠加。
         popEnterTransition = {
-            if (instantPop) fadeIn(tween(0)) else if (motion) fadeIn(tween(180)) else fadeIn(tween(0))
+            val fromSecondary = navItemOf(initialState.destination.route) == null
+            if (instantPop) fadeIn(tween(0))
+            else if (fromSecondary) slideInHorizontally(tween(secMs)) { -it }
+            else if (motion) fadeIn(tween(180)) + scaleIn(tween(220), initialScale = 0.97f)
+            else fadeIn(tween(0))
         },
         popExitTransition = {
-            if (instantPop) fadeOut(tween(0)) else if (motion) fadeOut(tween(110)) else fadeOut(tween(0))
+            val fromSecondary = navItemOf(initialState.destination.route) == null
+            if (instantPop) fadeOut(tween(0))
+            else if (fromSecondary) slideOutHorizontally(tween(secMs)) { it }
+            else if (motion) fadeOut(tween(110))
+            else fadeOut(tween(0))
         },
     ) {
         // 主 Tab 内容底部留出底栏高度（底栏浮在这块留白里）；二级页不加留白、铺满整屏，滑入时直接盖住底栏。
@@ -436,7 +478,10 @@ private fun AppNavGraph(nav: NavHostController, motion: Boolean, instantPop: Boo
             PomodoroScreen(onBack = { nav.popBackStack() })
         }
         composable(Routes.CAT_REMIND) {
-            ComingSoonScreen("猫猫提醒", "猫猫提醒功能稍后开放，敬请期待", onBack = { nav.popBackStack() })
+            CatReminderScreen(
+                onBack = { nav.popBackStack() },
+                onOpenSettings = { nav.navigate(Routes.SETTINGS) },
+            )
         }
     }
 }

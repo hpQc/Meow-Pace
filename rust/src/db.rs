@@ -5,7 +5,7 @@ use chrono::{Days, NaiveDate};
 use rusqlite::{params, params_from_iter, types::Value, Connection, OptionalExtension, Result};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub const CURRENT_SCHEMA: i32 = 14;
+pub const CURRENT_SCHEMA: i32 = 16;
 
 pub(crate) const SCHEMA_V1: &str = r#"
 CREATE TABLE IF NOT EXISTS task (
@@ -236,6 +236,53 @@ pub fn migrate(conn: &Connection) -> Result<()> {
              COMMIT;",
         )?;
         conn.execute_batch("PRAGMA user_version = 14;")?;
+    }
+    if v < 15 {
+        // v15：番茄钟从 pomodoro.json 迁到 SQLite。
+        //   pomodoro_state：单行，存不含 records 的整体状态 JSON（session/cycle/split，很小）。
+        //   pomodoro_record：一条记录一行（整条 JSON 作为 blob），按 started_at 索引、超上限淘汰，
+        //   写入不再整体重写整个文件，记录变多也只是按条插入。
+        conn.execute_batch(
+            "BEGIN;
+             CREATE TABLE IF NOT EXISTS pomodoro_state (
+               id INTEGER PRIMARY KEY CHECK (id = 1),
+               state TEXT NOT NULL DEFAULT '{}'
+             );
+             INSERT OR IGNORE INTO pomodoro_state (id, state) VALUES (1, '{}');
+             CREATE TABLE IF NOT EXISTS pomodoro_record (
+               id TEXT PRIMARY KEY,
+               started_at INTEGER NOT NULL,
+               record TEXT NOT NULL
+             );
+             CREATE INDEX IF NOT EXISTS idx_pomodoro_record_started ON pomodoro_record(started_at);
+             COMMIT;",
+        )?;
+        conn.execute_batch("PRAGMA user_version = 15;")?;
+    }
+    if v < 16 {
+        // v16：番茄钟「按天聚合」。detailed pomodoro_record 只保留最近 N 条，
+        // 但每天的番茄数/专注分钟/完成率/打断在此累计，裁剪旧记录后长期统计仍完整。
+        conn.execute_batch(
+            "BEGIN;
+             CREATE TABLE IF NOT EXISTS pomodoro_daily (
+               date TEXT PRIMARY KEY,
+               focus_count INTEGER NOT NULL DEFAULT 0,
+               focus_ms INTEGER NOT NULL DEFAULT 0,
+               attempts INTEGER NOT NULL DEFAULT 0,
+               interrupted INTEGER NOT NULL DEFAULT 0,
+               interruption_count INTEGER NOT NULL DEFAULT 0
+             );
+             CREATE TABLE IF NOT EXISTS pomodoro_task_daily (
+               date TEXT NOT NULL,
+               task_id TEXT NOT NULL,
+               task_title TEXT,
+               focus_ms INTEGER NOT NULL DEFAULT 0,
+               focus_count INTEGER NOT NULL DEFAULT 0,
+               PRIMARY KEY (date, task_id)
+             );
+             COMMIT;",
+        )?;
+        conn.execute_batch("PRAGMA user_version = 16;")?;
     }
     Ok(())
 }
@@ -1148,7 +1195,172 @@ pub fn clear_all(conn: &Connection) -> Result<()> {
          DELETE FROM workout_log;
          DELETE FROM daily_task_tally;
          DELETE FROM daily_tally;
+         DELETE FROM pomodoro_record;
+         DELETE FROM pomodoro_state;
+         DELETE FROM pomodoro_daily;
+         DELETE FROM pomodoro_task_daily;
+         INSERT OR IGNORE INTO pomodoro_state (id, state) VALUES (1, '{}');
          COMMIT;",
     )?;
     Ok(())
+}
+
+// ---- 番茄钟（schema v15，JSON 文本按条落 SQLite） ----
+
+/// 保存番茄钟整体状态（不含 records；session/cycle/split 的小 JSON）。
+pub fn pomodoro_save_state(conn: &Connection, state_json: &str) -> Result<()> {
+    conn.execute(
+        "INSERT INTO pomodoro_state (id, state) VALUES (1, ?1)
+         ON CONFLICT(id) DO UPDATE SET state = excluded.state",
+        params![state_json],
+    )?;
+    Ok(())
+}
+
+/// 读取番茄钟整体状态 JSON；没有则返回 "{}"。
+pub fn pomodoro_load_state(conn: &Connection) -> Result<String> {
+    let s: Option<String> = conn
+        .query_row("SELECT state FROM pomodoro_state WHERE id = 1", [], |r| r.get(0))
+        .ok();
+    Ok(s.unwrap_or_else(|| "{}".to_string()))
+}
+
+/// 追加一条番茄记录（整条 JSON blob）。按 id 去重；超过 max 条按 started_at 淘汰最旧。
+pub fn pomodoro_append_record(conn: &Connection, record_json: &str, max: i64) -> Result<()> {
+    let v: serde_json::Value =
+        serde_json::from_str(record_json).map_err(|_| rusqlite::Error::InvalidQuery)?;
+    let id = v.get("id").and_then(|x| x.as_str()).unwrap_or_default().to_string();
+    if id.is_empty() {
+        return Ok(());
+    }
+    let started = v.get("startedAt").and_then(|x| x.as_i64()).unwrap_or(0);
+    conn.execute(
+        "INSERT OR IGNORE INTO pomodoro_record (id, started_at, record) VALUES (?1, ?2, ?3)",
+        params![id, started, record_json],
+    )?;
+    // 只有真正新插入（未重复）才累加聚合，避免同一阶段重复结算导致统计翻倍
+    let inserted = conn.changes() > 0;
+    if inserted {
+        pomodoro_update_agg(conn, &v)?;
+    }
+    conn.execute(
+        "DELETE FROM pomodoro_record WHERE id NOT IN
+           (SELECT id FROM pomodoro_record ORDER BY started_at DESC LIMIT ?1)",
+        params![max.max(1)],
+    )?;
+    Ok(())
+}
+
+/// 只统计 FOCUS 记录：累加当天 & 每任务的聚合（供记录被裁剪后仍保留长期统计）。
+fn pomodoro_update_agg(conn: &Connection, v: &serde_json::Value) -> Result<()> {
+    if v.get("phase").and_then(|x| x.as_str()) != Some("FOCUS") {
+        return Ok(());
+    }
+    let started = v.get("startedAt").and_then(|x| x.as_i64()).unwrap_or(0);
+    let date = local_date_from_millis(started);
+    let result = v.get("result").and_then(|x| x.as_str()).unwrap_or("");
+    let effective = v.get("effectiveMs").and_then(|x| x.as_i64()).unwrap_or(0);
+    let ints = v
+        .get("interruptions")
+        .and_then(|x| x.as_array())
+        .map(|a| a.len() as i64)
+        .unwrap_or(0);
+    let completed = if result == "COMPLETED" { 1 } else { 0 };
+    let ms = if result == "COMPLETED" { effective } else { 0 };
+    conn.execute(
+        "INSERT INTO pomodoro_daily (date, focus_count, focus_ms, attempts, interrupted, interruption_count)
+         VALUES (?1, ?2, ?3, 1, ?4, ?5)
+         ON CONFLICT(date) DO UPDATE SET
+           focus_count = focus_count + ?2,
+           focus_ms = focus_ms + ?3,
+           attempts = attempts + 1,
+           interrupted = interrupted + ?4,
+           interruption_count = interruption_count + ?5",
+        params![date, completed, ms, if ints > 0 { 1 } else { 0 }, ints],
+    )?;
+    if completed > 0 {
+        let task_id = v.get("taskId").and_then(|x| x.as_str()).unwrap_or("__free__");
+        let title = v.get("taskTitle").and_then(|x| x.as_str()).unwrap_or("");
+        conn.execute(
+            "INSERT INTO pomodoro_task_daily (date, task_id, task_title, focus_ms, focus_count)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(date, task_id) DO UPDATE SET
+               focus_ms = focus_ms + ?4,
+               focus_count = focus_count + ?5,
+               task_title = CASE WHEN excluded.task_title <> '' THEN excluded.task_title ELSE task_title END",
+            params![date, task_id, title, ms, completed],
+        )?;
+    }
+    Ok(())
+}
+
+/// 番茄钟区间聚合（按天表），裁剪 detailed 记录后长期统计仍完整。
+pub fn pomodoro_agg_summary(conn: &Connection, from: &str, to: &str) -> Result<serde_json::Value> {
+    let (focus_count, focus_ms, attempts, interrupted, interruption_count, days): (
+        i64,
+        i64,
+        i64,
+        i64,
+        i64,
+        i64,
+    ) = conn.query_row(
+        "SELECT COALESCE(SUM(focus_count),0), COALESCE(SUM(focus_ms),0),
+                COALESCE(SUM(attempts),0), COALESCE(SUM(interrupted),0),
+                COALESCE(SUM(interruption_count),0), COUNT(*)
+         FROM pomodoro_daily WHERE date BETWEEN ?1 AND ?2",
+        params![from, to],
+        |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+            ))
+        },
+    )?;
+    let mut tasks: Vec<serde_json::Value> = Vec::new();
+    let mut stmt = conn.prepare(
+        "SELECT task_title, task_id, COALESCE(SUM(focus_ms),0), COALESCE(SUM(focus_count),0)
+         FROM pomodoro_task_daily WHERE date BETWEEN ?1 AND ?2
+         GROUP BY task_id ORDER BY SUM(focus_ms) DESC, SUM(focus_count) DESC LIMIT 8",
+    )?;
+    let rows = stmt.query_map(params![from, to], |r| {
+        let title: Option<String> = r.get(0)?;
+        let id: String = r.get(1)?;
+        let ms: i64 = r.get(2)?;
+        let count: i64 = r.get(3)?;
+        let label = if id == "__free__" || title.as_deref().unwrap_or("").is_empty() {
+            "自由专注".to_string()
+        } else {
+            title.unwrap_or_default()
+        };
+        Ok(serde_json::json!({ "label": label, "focusMs": ms, "focusCount": count }))
+    })?;
+    for r in rows {
+        tasks.push(r?);
+    }
+    Ok(serde_json::json!({
+        "focusCount": focus_count,
+        "focusMs": focus_ms,
+        "attempts": attempts,
+        "interrupted": interrupted,
+        "interruptionCount": interruption_count,
+        "days": days,
+        "tasks": tasks,
+    }))
+}
+
+/// 列出最近 limit 条番茄记录（新的在前），拼成 JSON 数组返回。
+pub fn pomodoro_list_records(conn: &Connection, limit: i64) -> Result<String> {
+    let mut stmt = conn.prepare(
+        "SELECT record FROM pomodoro_record ORDER BY started_at DESC LIMIT ?1",
+    )?;
+    let rows = stmt.query_map(params![limit.max(1)], |r| r.get::<_, String>(0))?;
+    let mut parts: Vec<String> = Vec::new();
+    for r in rows {
+        parts.push(r?);
+    }
+    Ok(format!("[{}]", parts.join(",")))
 }

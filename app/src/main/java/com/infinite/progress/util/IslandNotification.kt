@@ -19,7 +19,9 @@ import com.infinite.progress.R
  * 系统不认时它会退化成一条普通的常驻通知，不影响功能。
  */
 object IslandNotification {
-    private const val CHANNEL_ID = "island_progress"
+    // v2：澎湃OS 4 会把「低重要性」通知过一段时间归进「更多通知」里看不见，
+    // 因此改用默认重要性（仍然静默、常驻），让它在主通知区常显而不是被折叠。
+    private const val CHANNEL_ID = "island_progress_v2"
     private const val NOTIFICATION_ID = 1001
 
     fun ensureChannel(ctx: Context) {
@@ -27,9 +29,11 @@ object IslandNotification {
         val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
         if (nm.getNotificationChannel(CHANNEL_ID) != null) return
         nm.createNotificationChannel(
-            NotificationChannel(CHANNEL_ID, "灵动岛常驻", NotificationManager.IMPORTANCE_LOW).apply {
-                description = "在灵动岛显示今日进度"
+            NotificationChannel(CHANNEL_ID, "灵动岛常驻", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                description = "在灵动岛/通知栏常驻显示今日进度"
                 setShowBadge(false)
+                setSound(null, null)
+                enableVibration(false)
             },
         )
     }
@@ -69,6 +73,9 @@ object IslandNotification {
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(pi)
             .addExtras(extras)
             .build()

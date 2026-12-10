@@ -26,6 +26,8 @@ data class PomodoroSettingsUi(
     val ambientEnabled: Boolean = false,
     val ambientType: String = "rain",
     val ambientVolume: Int = 40,
+    val idleBlackEnabled: Boolean = true,
+    val idleBlackSeconds: Int = 60,
 )
 
 fun Settings.toPomodoroSettingsUi() = PomodoroSettingsUi(
@@ -40,6 +42,8 @@ fun Settings.toPomodoroSettingsUi() = PomodoroSettingsUi(
     ambientEnabled = pomodoroAmbientEnabled,
     ambientType = pomodoroAmbientType,
     ambientVolume = pomodoroAmbientVolume,
+    idleBlackEnabled = pomodoroIdleBlackEnabled,
+    idleBlackSeconds = pomodoroIdleBlackSeconds,
 )
 
 /**
@@ -133,6 +137,8 @@ class PomodoroViewModel : ViewModel() {
                 ambientEnabled = next.ambientEnabled,
                 ambientType = next.ambientType,
                 ambientVolume = next.ambientVolume,
+                idleBlackEnabled = next.idleBlackEnabled,
+                idleBlackSeconds = next.idleBlackSeconds,
             )
             // 未开始的阶段立刻用新时长；运行中的阶段按旧配置跑完
             controller.onConfigChanged()

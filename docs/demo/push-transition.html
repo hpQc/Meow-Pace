@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>二级页整页推入动画 · 预览（无需编译）</title>
+<style>
+  :root{--bg:#101418;--card:#1b2229;--pri:#4c7a4f;--txt:#e8eef2;--sub:#9fb0bb}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--txt);font-family:system-ui,Segoe UI,Noto Sans SC,sans-serif;display:flex;flex-direction:column;align-items:center;padding:18px;gap:14px}
+  h1{font-size:16px;margin:0;font-weight:600}
+  .hint{color:var(--sub);font-size:12px;max-width:820px;text-align:center;line-height:1.6}
+  .stage{position:relative;width:360px;height:640px;border-radius:24px;overflow:hidden;background:#000;box-shadow:0 12px 40px rgba(0,0,0,.5);border:1px solid #2a333c}
+  .page{position:absolute;inset:0;will-change:transform}
+  .A{background:linear-gradient(160deg,#233042,#16202b);}
+  .B{background:linear-gradient(160deg,#2e2338,#1a1524);}
+  .page .label{position:absolute;top:14px;left:18px;font-size:14px;color:#cfd9e2;font-weight:700;letter-spacing:.5px}
+  .page .body{padding:60px 20px;display:flex;flex-direction:column;gap:12px}
+  .row{height:52px;border-radius:14px;background:rgba(255,255,255,.06);display:flex;align-items:center;padding:0 16px;color:#c7d2da;font-size:13px}
+  .B .row{background:rgba(255,255,255,.08)}
+  .centerline{position:absolute;inset:0;pointer-events:none}
+  .centerline:before{content:"";position:absolute;left:50%;top:0;bottom:0;width:1px;background:rgba(255,255,255,.18)}
+  .tag{position:absolute;top:8px;padding:2px 6px;border-radius:6px;font-size:11px;background:rgba(76,122,79,.5);color:#fff}
+  .tagA{left:8px}.tagB{right:8px}
+  .controls{display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:center}
+  button{background:var(--pri);color:#fff;border:0;border-radius:10px;padding:9px 16px;font-size:14px;cursor:pointer}
+  button.ghost{background:#2a333c}
+  input[type=range]{width:280px}
+  .meta{font-size:12px;color:var(--sub)}
+  .frames{display:flex;gap:10px;margin-top:6px}
+  .frame{width:96px;height:170px;border-radius:10px;position:relative;overflow:hidden;background:#000;border:1px solid #2a333c}
+  .frame .p{position:absolute;inset:0}
+  .frame .ca{background:linear-gradient(160deg,#233042,#16202b)}
+  .frame .cb{background:linear-gradient(160deg,#2e2338,#1a1524)}
+  .frame span{position:absolute;bottom:4px;left:0;right:0;text-align:center;font-size:10px;color:#9fb0bb}
+</style>
+</head>
+<body>
+<h1>二级页「整页推入」动画预览（A=主页面，B=二级页）</h1>
+<div class="hint">
+  进入：A 向左滑出、B 从右侧滑入，两页各移动一屏；<b>中途屏幕正好一半 A、一半 B</b>（|A|B|）。<br/>
+  返回：完全反向，B 向右滑出、A 从左滑回，时长与进入一致。拖动下面的进度条可逐帧看。<br/>
+  这条曲线对应 Compose 的 <code>tween(240, FastOutSlowIn)</code>（关闭动效时按 120ms 处理）。
+</div>
+
+<div class="stage">
+  <div class="page A" id="pageA">
+    <div class="tag tagA">A</div>
+    <div class="label">更多</div>
+    <div class="body">
+      <div class="row">每日抽签</div><div class="row">设置</div><div class="row">数据</div>
+      <div class="row">番茄闹钟</div><div class="row">猫猫提醒</div><div class="row">关于</div>
+    </div>
+  </div>
+  <div class="page B" id="pageB">
+    <div class="tag tagB">B</div>
+    <div class="label">设置</div>
+    <div class="body">
+      <div class="row">外观</div><div class="row">动效</div><div class="row">完成反馈</div>
+      <div class="row">猫猫提醒权限</div><div class="row">首页模块</div>
+    </div>
+  </div>
+  <div class="centerline"></div>
+</div>
+
+<div class="controls">
+  <button onclick="playEnter()">播放：进入二级页</button>
+  <button class="ghost" onclick="playBack()">播放：返回</button>
+  <span class="meta" id="pct">进度 0%</span>
+</div>
+<div class="controls">
+  <input type="range" id="scrub" min="0" max="100" value="0" oninput="setProgress(this.value/100)"/>
+</div>
+
+<div>
+  <div class="meta" style="text-align:center;margin-bottom:6px">关键帧：0% / 50%（一半一半）/ 100%</div>
+  <div class="frames">
+    <div class="frame"><div class="p ca" style="transform:translateX(0)"></div><div class="p cb" style="transform:translateX(100%)"></div><span>0%：只见 A</span></div>
+    <div class="frame"><div class="p ca" style="transform:translateX(-50%)"></div><div class="p cb" style="transform:translateX(50%)"></div><span>50%：|A|B|</span></div>
+    <div class="frame"><div class="p ca" style="transform:translateX(-100%)"></div><div class="p cb" style="transform:translateX(0)"></div><span>100%：只见 B</span></div>
+  </div>
+</div>
+
+<script>
+const pageA=document.getElementById('pageA'), pageB=document.getElementById('pageB');
+const scrub=document.getElementById('scrub'), pct=document.getElementById('pct');
+const MS=240, EASE='cubic-bezier(0.4,0,0.2,1)';
+// progress p: 0 = 只在 A；1 = 只在 B。A translateX=-p*100%，B translateX=(1-p)*100%
+function setProgress(p){
+  p=Math.max(0,Math.min(1,p));
+  pageA.style.transform=`translateX(${-p*100}%)`;
+  pageB.style.transform=`translateX(${(1-p)*100}%)`;
+  scrub.value=Math.round(p*100);
+  pct.textContent='进度 '+Math.round(p*100)+'%';
+}
+function animateTo(target){
+  pageA.style.transition=`transform ${MS}ms ${EASE}`;
+  pageB.style.transition=`transform ${MS}ms ${EASE}`;
+  setProgress(target);
+  setTimeout(()=>{pageA.style.transition='';pageB.style.transition='';}, MS+30);
+}
+function playEnter(){ setProgress(0); requestAnimationFrame(()=>requestAnimationFrame(()=>animateTo(1))); }
+function playBack(){ setProgress(1); requestAnimationFrame(()=>requestAnimationFrame(()=>animateTo(0))); }
+setProgress(0);
+</script>
+</body>
+</html>

@@ -3,14 +3,24 @@ package com.infinite.progress.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.rememberNavController
+import com.infinite.progress.data.DebugConfig
 import com.infinite.progress.data.Settings
 import com.infinite.progress.di.ServiceLocator
 import com.infinite.progress.ui.component.CompleteFxConfig
@@ -23,7 +33,7 @@ import com.infinite.progress.ui.theme.AppTheme
 import com.infinite.progress.ui.theme.LocalMotionEnabled
 
 /**
- * 根：主题注入 + 动效开关 + 自适应断点。
+ * 根：主题注入 + 动效开关 + 自适应断点 + debug 顶部提示。
  *
  * 设置未读到时**不渲染任何内容**（只铺一层底色），避免先用默认白色主题画一帧、
  * DataStore 到达后再切成深色造成的"启动闪屏"。
@@ -33,6 +43,7 @@ fun AppRoot() {
     // null 表示还没读到设置
     val settings by ServiceLocator.settingsRepository.settings
         .collectAsStateWithLifecycle(initialValue = null)
+    val debug by DebugConfig.state.collectAsStateWithLifecycle()
     val nav = rememberNavController()
 
     val s: Settings = settings ?: run {
@@ -63,6 +74,23 @@ fun AppRoot() {
                     AppNavHost(nav)
                     val fwKey by CompletionFxBus.fireworks
                     FireworksOverlay(fwKey)
+                    // debug 顶部提示：只要 debug 模式开启就常驻；切到测试数据库时额外标注，避免误操作真实数据。
+                    if (debug.enabled) {
+                        Surface(
+                            color = Color(0xFFD32F2F),
+                            contentColor = Color.White,
+                            shape = RoundedCornerShape(bottomStart = 12.dp, bottomEnd = 12.dp),
+                            shadowElevation = 3.dp,
+                            modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding(),
+                        ) {
+                            Text(
+                                text = if (debug.enabled && debug.useTestDb) "DEBUG · 测试数据库" else "DEBUG 模式",
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 3.dp),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
                 }
             }
         }

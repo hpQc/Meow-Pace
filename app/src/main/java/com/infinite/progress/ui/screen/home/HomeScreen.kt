@@ -341,20 +341,21 @@ private fun DashboardHero(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f),
                     )
-                    // 有新版本：醒目 NEW 徽标，点击去关于页
-                    if (newVersion != null) {
-                        NewVersionBadge(newVersion, onOpenAbout)
-                        Spacer(Modifier.width(8.dp))
-                    }
                     // 关联/已登录 GitHub：补上右上角空白，也让留言板身份一眼可见
                     if (profile != null) ProfileChip(profile, onUnlinkGitHub) else LinkGitHubChip(onLinkGitHub)
                 }
                 Spacer(Modifier.height(6.dp))
-                // 有 GitHub 显示名时直接叫名字（QWQ），没有就只问候
-                Text(
-                    if (profile != null) "$greeting，${profile.displayName}" else greeting,
-                    style = MaterialTheme.typography.headlineSmall,
-                )
+                // 问候名这一行：左边是名字，右边空位放 NEW 徽标（不再挤占右上角头像/名字）
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        if (profile != null) "$greeting，${profile.displayName}" else greeting,
+                        style = MaterialTheme.typography.headlineSmall,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (newVersion != null) {
+                        NewVersionBadge(newVersion, onOpenAbout)
+                    }
+                }
                 Text(dateStr, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(16.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {

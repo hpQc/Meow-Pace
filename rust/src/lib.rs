@@ -707,3 +707,75 @@ pub extern "system" fn Java_com_infinite_progress_rust_NativeBridge_importFrom(
         jbool(matches!(r, Some(Ok(()))))
     })
 }
+
+// ---- 番茄钟（schema v15） ----
+
+#[no_mangle]
+pub extern "system" fn Java_com_infinite_progress_rust_NativeBridge_pomodoroSaveState(
+    mut env: JNIEnv,
+    _class: JClass,
+    state_json: JString,
+) {
+    let json = read_jstring(&mut env, &state_json).unwrap_or_else(|| "{}".into());
+    let _ = guard((), || {
+        let _ = with_conn(|c| db::pomodoro_save_state(c, &json));
+    });
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_infinite_progress_rust_NativeBridge_pomodoroLoadState(
+    mut env: JNIEnv,
+    _class: JClass,
+) -> jstring {
+    let out = guard("{}".to_string(), || {
+        with_conn(db::pomodoro_load_state)
+            .and_then(|r| r.ok())
+            .unwrap_or_else(|| "{}".into())
+    });
+    ret_str(&mut env, out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_infinite_progress_rust_NativeBridge_pomodoroAppendRecord(
+    mut env: JNIEnv,
+    _class: JClass,
+    record_json: JString,
+    max: jlong,
+) {
+    let json = read_jstring(&mut env, &record_json).unwrap_or_default();
+    let _ = guard((), || {
+        let _ = with_conn(|c| db::pomodoro_append_record(c, &json, max));
+    });
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_infinite_progress_rust_NativeBridge_pomodoroListRecords(
+    mut env: JNIEnv,
+    _class: JClass,
+    limit: jlong,
+) -> jstring {
+    let out = guard("[]".to_string(), || {
+        with_conn(|c| db::pomodoro_list_records(c, limit))
+            .and_then(|r| r.ok())
+            .unwrap_or_else(|| "[]".into())
+    });
+    ret_str(&mut env, out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_infinite_progress_rust_NativeBridge_pomodoroAggSummary(
+    mut env: JNIEnv,
+    _class: JClass,
+    from: JString,
+    to: JString,
+) -> jstring {
+    let from_s = read_jstring(&mut env, &from).unwrap_or_else(|| "0000-01-01".into());
+    let to_s = read_jstring(&mut env, &to).unwrap_or_else(|| "9999-12-31".into());
+    let out = guard("{}".to_string(), || {
+        with_conn(|c| db::pomodoro_agg_summary(c, &from_s, &to_s))
+            .and_then(|r| r.ok())
+            .map(|v| v.to_string())
+            .unwrap_or_else(|| "{}".into())
+    });
+    ret_str(&mut env, out)
+}

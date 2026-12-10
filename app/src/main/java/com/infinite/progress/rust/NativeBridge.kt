@@ -44,6 +44,14 @@ object NativeBridge {
     external fun exportTo(path: String, settingsJson: String): Boolean
     external fun importFrom(path: String): Boolean
 
+    // 番茄钟（schema v15，SQLite）：整体状态 + 记录按条存取
+    external fun pomodoroSaveState(stateJson: String)
+    external fun pomodoroLoadState(): String
+    external fun pomodoroAppendRecord(recordJson: String, max: Long)
+    external fun pomodoroListRecords(limit: Long): String
+    /** 番茄钟区间聚合（按天表；来自 date between from..to）。 */
+    external fun pomodoroAggSummary(from: String, to: String): String
+
     // 节拍器练习统计（schema v3）
     external fun logPractice(date: String, seconds: Long)
     external fun practiceSummary(): String

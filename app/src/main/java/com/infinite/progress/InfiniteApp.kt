@@ -8,6 +8,8 @@ import coil3.disk.DiskCache
 import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import com.infinite.progress.di.ServiceLocator
+import com.infinite.progress.util.CatUsage
+import com.infinite.progress.util.CatWatchService
 import kotlinx.coroutines.launch
 import okio.Path.Companion.toOkioPath
 
@@ -30,6 +32,10 @@ class InfiniteApp : Application(), SingletonImageLoader.Factory {
                 // 过期天数以前只显示、不生效：缓存永远不会因为"旧"被清掉，只能靠容量挤。
                 // Coil 的 DiskCache 没有 maxAge，改为每次启动顺手删掉过期的缓存文件。
                 pruneExpiredImageCache(s.imageCacheDays)
+                // 猫猫提醒：开启且两项权限都在时，保证后台守护服务在跑
+                if (s.catEnabled && CatUsage.hasUsageAccess(this@InfiniteApp) && CatUsage.canDrawOverlay(this@InfiniteApp)) {
+                    CatWatchService.start(this@InfiniteApp)
+                }
             }
         }
     }

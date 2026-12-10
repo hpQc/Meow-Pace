@@ -164,7 +164,12 @@ class PomodoroController(
         synchronized(this) {
             if (session.status != PomodoroStatus.RUNNING) return
             _remaining.value = PomodoroTimer.remainingMs(session, now)
-            if (PomodoroTimer.isFinished(session, now)) settle(PomodoroResult.COMPLETED, now)
+            if (PomodoroTimer.isFinished(session, now)) {
+                settle(PomodoroResult.COMPLETED, now)
+                // 自然到点结算是在 ticker 后台线程直接触发的（不经过 mutate 的 persist），
+                // 这里必须显式落盘；否则进程被杀 / 次日重启会丢掉这条完成记录。
+                persist(now)
+            }
         }
     }
 
@@ -188,7 +193,10 @@ class PomodoroController(
                     )
                     push(now)
                 }
-                running && PomodoroTimer.isFinished(session, now) -> settle(PomodoroResult.COMPLETED, now)
+                running && PomodoroTimer.isFinished(session, now) -> {
+                    settle(PomodoroResult.COMPLETED, now)
+                    persist(now)
+                }
                 else -> push(now)
             }
         }

@@ -71,6 +71,9 @@ data class Settings(
     val pomodoroAmbientEnabled: Boolean = false,
     val pomodoroAmbientType: String = "rain",
     val pomodoroAmbientVolume: Int = 40,
+    /** 番茄钟页无操作一段时间后进入 OLED 纯黑省电模式（图像会缓慢移动防烧屏）。 */
+    val pomodoroIdleBlackEnabled: Boolean = true,
+    val pomodoroIdleBlackSeconds: Int = 60,
     // 留言板登录后的 GitHub 身份（用于首页右上角头像/用户名，避免每次重新请求）
     val githubLogin: String? = null,
     val githubAvatar: String? = null,
@@ -83,6 +86,12 @@ data class Settings(
     val islandEnabled: Boolean = false,
     /** 摇一摇抽签（默认关，需在设置开启）。 */
     val shakeToDraw: Boolean = false,
+    // 猫猫提醒（屏幕使用时长管控）：到点用猫猫视频通话全屏拦截
+    val catEnabled: Boolean = false,
+    val catLimitMinutes: Int = 60,
+    /** 要监控的包名（逗号分隔）与其显示名（同序，逗号分隔）。 */
+    val catPackages: String = "",
+    val catPackageLabels: String = "",
     /** 练习页上次停留的 Tab（0 节拍器 / 1 运动打卡），重开 App 恢复。 */
     val practiceTab: Int = 0,
     /** 完成任务反馈：动效 / 程序化音效 / 烟花 / 烟花音效。 */
@@ -176,6 +185,8 @@ class SettingsRepository(private val context: Context) {
         val POMO_AMB_ENABLED = booleanPreferencesKey("pomodoro_ambient_enabled")
         val POMO_AMB_TYPE = stringPreferencesKey("pomodoro_ambient_type")
         val POMO_AMB_VOL = intPreferencesKey("pomodoro_ambient_volume")
+        val POMO_IDLE_BLACK = booleanPreferencesKey("pomodoro_idle_black_enabled")
+        val POMO_IDLE_SECONDS = intPreferencesKey("pomodoro_idle_black_seconds")
         val GH_LOGIN = stringPreferencesKey("github_login")
         val GH_AVATAR = stringPreferencesKey("github_avatar")
         val GH_NAME = stringPreferencesKey("github_name")
@@ -183,6 +194,10 @@ class SettingsRepository(private val context: Context) {
         val GISCUS_COOKIE = stringPreferencesKey("giscus_cookie")
         val ISLAND = booleanPreferencesKey("island_enabled")
         val SHAKE_DRAW = booleanPreferencesKey("shake_to_draw")
+        val CAT_ENABLED = booleanPreferencesKey("cat_enabled")
+        val CAT_LIMIT = intPreferencesKey("cat_limit_minutes")
+        val CAT_PACKAGES = stringPreferencesKey("cat_packages")
+        val CAT_LABELS = stringPreferencesKey("cat_package_labels")
         val PRACTICE_TAB = intPreferencesKey("practice_tab")
         val FX_EFFECT = stringPreferencesKey("complete_effect")
         val FX_SOUND = booleanPreferencesKey("complete_sound")
@@ -234,6 +249,8 @@ class SettingsRepository(private val context: Context) {
             pomodoroAmbientEnabled = p[K.POMO_AMB_ENABLED] ?: false,
             pomodoroAmbientType = p[K.POMO_AMB_TYPE] ?: "rain",
             pomodoroAmbientVolume = p[K.POMO_AMB_VOL] ?: 40,
+            pomodoroIdleBlackEnabled = p[K.POMO_IDLE_BLACK] ?: true,
+            pomodoroIdleBlackSeconds = p[K.POMO_IDLE_SECONDS] ?: 60,
             githubLogin = p[K.GH_LOGIN],
             githubAvatar = p[K.GH_AVATAR],
             githubName = p[K.GH_NAME],
@@ -241,6 +258,10 @@ class SettingsRepository(private val context: Context) {
             giscusCookie = p[K.GISCUS_COOKIE],
             islandEnabled = p[K.ISLAND] ?: false,
             shakeToDraw = p[K.SHAKE_DRAW] ?: false,
+            catEnabled = p[K.CAT_ENABLED] ?: false,
+            catLimitMinutes = p[K.CAT_LIMIT] ?: 60,
+            catPackages = p[K.CAT_PACKAGES] ?: "",
+            catPackageLabels = p[K.CAT_LABELS] ?: "",
             practiceTab = p[K.PRACTICE_TAB] ?: 0,
             completeEffect = enumOrDefault(p[K.FX_EFFECT], CompleteEffect.SHATTER),
             completeSound = p[K.FX_SOUND] ?: true,
@@ -271,6 +292,15 @@ class SettingsRepository(private val context: Context) {
     suspend fun setPredictiveBack(v: Boolean) = context.appDataStore.edit { it[K.PREDICTIVE_BACK] = v }
     suspend fun setIslandEnabled(v: Boolean) = context.appDataStore.edit { it[K.ISLAND] = v }
     suspend fun setShakeToDraw(v: Boolean) = context.appDataStore.edit { it[K.SHAKE_DRAW] = v }
+
+    /** 保存猫猫提醒设置（开关/每日时长/监控应用列表）。 */
+    suspend fun saveCat(enabled: Boolean, limitMinutes: Int, packages: List<String>, labels: List<String>) =
+        context.appDataStore.edit { p ->
+            p[K.CAT_ENABLED] = enabled
+            p[K.CAT_LIMIT] = limitMinutes.coerceIn(1, 24 * 60)
+            p[K.CAT_PACKAGES] = packages.joinToString(",")
+            p[K.CAT_LABELS] = labels.joinToString(",")
+        }
     suspend fun savePracticeTab(v: Int) = context.appDataStore.edit { it[K.PRACTICE_TAB] = v }
     suspend fun setCompleteEffect(v: CompleteEffect) = context.appDataStore.edit { it[K.FX_EFFECT] = v.name }
     suspend fun setCompleteSound(v: Boolean) = context.appDataStore.edit { it[K.FX_SOUND] = v }
@@ -315,6 +345,8 @@ class SettingsRepository(private val context: Context) {
         ambientEnabled: Boolean,
         ambientType: String,
         ambientVolume: Int,
+        idleBlackEnabled: Boolean,
+        idleBlackSeconds: Int,
     ) = context.appDataStore.edit { p ->
         p[K.POMO_FOCUS] = focusMinutes.coerceIn(1, 180)
         p[K.POMO_SHORT] = shortBreakMinutes.coerceIn(1, 60)
@@ -327,6 +359,8 @@ class SettingsRepository(private val context: Context) {
         p[K.POMO_AMB_ENABLED] = ambientEnabled
         p[K.POMO_AMB_TYPE] = if (ambientType in listOf("rain", "waves", "fan")) ambientType else "rain"
         p[K.POMO_AMB_VOL] = ambientVolume.coerceIn(0, 100)
+        p[K.POMO_IDLE_BLACK] = idleBlackEnabled
+        p[K.POMO_IDLE_SECONDS] = idleBlackSeconds.coerceIn(30, 120)
     }
 
     /** 留言板登录后缓存 GitHub 身份（首页右上角展示）。 */
@@ -396,6 +430,8 @@ class SettingsRepository(private val context: Context) {
         p[K.POMO_AMB_ENABLED] = s.pomodoroAmbientEnabled
         p[K.POMO_AMB_TYPE] = s.pomodoroAmbientType
         p[K.POMO_AMB_VOL] = s.pomodoroAmbientVolume
+        p[K.POMO_IDLE_BLACK] = s.pomodoroIdleBlackEnabled
+        p[K.POMO_IDLE_SECONDS] = s.pomodoroIdleBlackSeconds
         s.githubLogin?.let { p[K.GH_LOGIN] = it }
         s.githubAvatar?.let { p[K.GH_AVATAR] = it }
         s.githubName?.let { p[K.GH_NAME] = it }
@@ -403,6 +439,10 @@ class SettingsRepository(private val context: Context) {
         s.giscusCookie?.let { p[K.GISCUS_COOKIE] = it }
         p[K.ISLAND] = s.islandEnabled
         p[K.SHAKE_DRAW] = s.shakeToDraw
+        p[K.CAT_ENABLED] = s.catEnabled
+        p[K.CAT_LIMIT] = s.catLimitMinutes
+        p[K.CAT_PACKAGES] = s.catPackages
+        p[K.CAT_LABELS] = s.catPackageLabels
         p[K.PRACTICE_TAB] = s.practiceTab
         p[K.FX_EFFECT] = s.completeEffect.name
         p[K.FX_SOUND] = s.completeSound

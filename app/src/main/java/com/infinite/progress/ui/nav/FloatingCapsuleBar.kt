@@ -57,6 +57,8 @@ fun FloatingCapsuleBar(
     motionEnabled: Boolean,
     /** 再次点击「当前已选中」的 Tab 时回调（用于双击回顶）。 */
     onReselect: (NavItem) -> Unit = {},
+    /** 是否绘制阴影。预测返回的「预览底栏」不画阴影，避免和真实底栏的阴影叠在一起抽动。 */
+    withShadow: Boolean = true,
 ) {
     val items = NavItem.entries
     val barShape = RoundedCornerShape(28.dp)
@@ -79,7 +81,7 @@ fun FloatingCapsuleBar(
             Row(
                 Modifier
                     .weight(1f)
-                    .shadow(elevation = 12.dp, shape = barShape, clip = false)
+                    .shadow(elevation = if (withShadow) 12.dp else 0.dp, shape = barShape, clip = false)
                     .background(barColor, barShape)
                     // 关键：把指示器裁进胶囊内，弹簧过冲时不会"超出"到胶囊外面
                     .clip(barShape)
@@ -91,7 +93,7 @@ fun FloatingCapsuleBar(
             Surface(
                 shape = RoundedCornerShape(50),
                 color = addKeyColor,
-                shadowElevation = 12.dp,
+                shadowElevation = if (withShadow) 12.dp else 0.dp,
             ) {
                 FilledIconButton(onClick = onAdd, modifier = Modifier.size(52.dp)) {
                     Icon(AppIcons.Message, contentDescription = "GitHub 留言板")

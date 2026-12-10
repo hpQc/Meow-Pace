@@ -259,7 +259,7 @@ pub fn import(conn: &Connection, in_path: &str, scratch_dir: &str) -> Result<(),
 
     let tables = [
         "task", "checkin", "task_log", "practice", "exercise", "workout_log", "top5_event",
-        "exercise_plan", "omikuji_draw", "workout_rest",
+        "exercise_plan", "omikuji_draw", "workout_rest", "pomodoro_state", "pomodoro_record",
     ];
     let result = (|| -> Result<(), String> {
         conn.execute_batch("BEGIN;").map_err(|e| format!("begin: {e}"))?;

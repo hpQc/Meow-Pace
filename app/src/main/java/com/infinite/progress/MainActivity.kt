@@ -48,6 +48,18 @@ class MainActivity : ComponentActivity() {
         // 数据每次回到前台都会变：顺手刷一下小组件与灵动岛常驻通知
         lifecycleScope.launch(Dispatchers.IO) {
             runCatching { TodayWidgetProvider.refresh(this@MainActivity) }
+            // 猫猫提醒：应用回到前台（Activity RESUMED，允许启动前台服务）时确保守护服务在跑，
+            // 避免冷启动时在 Application 里被系统的「后台启动前台服务」限制拦掉。
+            runCatching {
+                val sc = ServiceLocator.settingsRepository.snapshot()
+                if (sc.catEnabled &&
+                    com.infinite.progress.util.CatUsage.hasUsageAccess(this@MainActivity) &&
+                    com.infinite.progress.util.CatUsage.canDrawOverlay(this@MainActivity) &&
+                    sc.catPackages.isNotBlank()
+                ) {
+                    com.infinite.progress.util.CatWatchService.start(this@MainActivity)
+                }
+            }
             runCatching {
                 val s = ServiceLocator.settingsRepository.snapshot()
                 if (!s.islandEnabled) return@runCatching

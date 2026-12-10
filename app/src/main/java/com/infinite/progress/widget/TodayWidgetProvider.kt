@@ -10,13 +10,13 @@ import android.widget.RemoteViews
 import com.infinite.progress.MainActivity
 import com.infinite.progress.R
 import com.infinite.progress.data.AppJson
+import com.infinite.progress.data.DebugConfig
 import com.infinite.progress.data.model.Page
 import com.infinite.progress.data.model.StatsOverview
 import com.infinite.progress.data.model.Task
 import com.infinite.progress.data.model.TaskQuery
 import com.infinite.progress.data.model.TaskStatus
 import com.infinite.progress.rust.NativeBridge
-import java.io.File
 
 /**
  * 桌面/负一屏小组件：今日进度 + 下一件事。
@@ -51,9 +51,10 @@ class TodayWidgetProvider : AppWidgetProvider() {
         }
 
         private fun ensureNative(context: Context) {
+            DebugConfig.init(context)
             if (!NativeBridge.available) {
                 NativeBridge.load()
-                runCatching { NativeBridge.initDb(File(context.filesDir, "app.db").absolutePath) }
+                runCatching { NativeBridge.initDb(DebugConfig.dbPath(context.filesDir.absolutePath)) }
             }
         }
 
@@ -81,27 +82,45 @@ class TodayWidgetProvider : AppWidgetProvider() {
                 val overview = runCatching {
                     AppJson.decodeFromString(StatsOverview.serializer(), NativeBridge.statsOverview(System.currentTimeMillis()))
                 }.getOrDefault(StatsOverview())
-                val planned = overview.todayCompleted + overview.plannedToday
-                val pct = if (planned > 0) overview.todayCompleted * 100 / planned else 100
 
-                val nextTitles = runCatching {
-                    val q = TaskQuery(
-                        statuses = listOf(TaskStatus.ACTIVE),
-                        planDateEq = java.time.LocalDate.now().toString(),
-                        limit = slots,
+                // 待办列表：只列「今天还没做」的。
+                // 关键修复：每日任务完成后仍是 ACTIVE（只靠 last_done_date 标记今天已做），
+                // 若只按 status=ACTIVE + planDate=今天 查询，会把今天已完成的每日任务也列出来 → 小组件显示错误。
+                // 这里改为取全部活跃任务后按"今天是否应做且未做"过滤；同时不依赖 plan_date 已被推进，
+                // 所以次日即使 App 没打开（滚动尚未跑）也能正确显示今天该做的每日任务。
+                val today = java.time.LocalDate.now().toString()
+                val pendingTitles = runCatching {
+                    val q = TaskQuery(statuses = listOf(TaskStatus.ACTIVE), limit = 200)
+                    val page = AppJson.decodeFromString(
+                        Page.serializer(Task.serializer()),
+                        NativeBridge.queryTasks(AppJson.encodeToString(TaskQuery.serializer(), q)),
                     )
-                    val page = AppJson.decodeFromString(Page.serializer(Task.serializer()), NativeBridge.queryTasks(AppJson.encodeToString(TaskQuery.serializer(), q)))
-                    page.items.map { it.title }
+                    page.items.filter { t ->
+                        when {
+                            t.daily -> t.lastDoneDate != today && t.planDate <= today
+                            t.planEndDate != null -> t.planEndDate == today
+                            else -> t.planDate == today
+                        }
+                    }.sortedWith(compareBy<Task> { it.sort }.thenByDescending { it.createdAt })
+                        .map { it.title }
                 }.getOrDefault(emptyList())
+
+                val doneToday = overview.todayCompleted
+                val planned = doneToday + pendingTitles.size
+                val pct = if (planned > 0) doneToday * 100 / planned else 100
+                val nextTitles = pendingTitles
 
                 views.setTextViewText(R.id.widget_title, "喵步同行")
                 views.setTextViewText(R.id.widget_pct, "$pct%")
                 views.setTextViewText(
                     R.id.widget_progress,
-                    if (planned > 0) "今天已完成 ${overview.todayCompleted} / $planned 项" else "今天还没有任务喵",
+                    if (planned > 0) "今天已完成 $doneToday / $planned 项" else "今天还没有任务喵",
                 )
                 if (nextTitles.isEmpty()) {
-                    views.setTextViewText(R.id.widget_task1, "点开加一件今天的任务喵")
+                    views.setTextViewText(
+                        R.id.widget_task1,
+                        if (doneToday > 0) "今天的任务都完成啦喵" else "点开加一件今天的任务喵",
+                    )
                     views.setViewVisibility(R.id.widget_task1, android.view.View.VISIBLE)
                     for (i in 1 until taskIds.size) {
                         views.setViewVisibility(taskIds[i], android.view.View.GONE)

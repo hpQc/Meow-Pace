@@ -718,3 +718,54 @@ fn range_stats_aggregates_days_streak_and_best() {
     let narrow = stats::range_stats(&c, "2026-01-04", "2026-01-04").unwrap();
     assert_eq!(narrow.checkin.days, 0);
 }
+
+#[test]
+fn pomodoro_sqlite_state_and_records_capped() {
+    let c = fresh();
+    assert_eq!(db::pomodoro_load_state(&c).unwrap(), "{}");
+    db::pomodoro_save_state(&c, "{\"version\":1}").unwrap();
+    assert!(db::pomodoro_load_state(&c).unwrap().contains("version"));
+
+    let rec = |i: i64| {
+        format!(
+            "{{\"id\":\"r{}\",\"startedAt\":{},\"phase\":\"FOCUS\",\"result\":\"COMPLETED\",\"endedAt\":{},\"plannedMs\":1,\"effectiveMs\":1,\"createdAt\":{},\"interruptions\":[]}}",
+            i, i, i + 1, i + 1
+        )
+    };
+    for i in 0..5 {
+        db::pomodoro_append_record(&c, &rec(i), 3).unwrap();
+    }
+    let list = db::pomodoro_list_records(&c, 10).unwrap();
+    // 上限 3 → 只留最近的 r2/r3/r4
+    assert!(list.contains("\"r4\"") && list.contains("\"r2\""));
+    assert!(!list.contains("\"r1\"") && !list.contains("\"r0\""));
+    let n1 = list.matches("\"id\"").count();
+    // 相同 id 再写一次不应重复
+    db::pomodoro_append_record(&c, &rec(4), 3).unwrap();
+    let list2 = db::pomodoro_list_records(&c, 10).unwrap();
+    assert_eq!(n1, list2.matches("\"id\"").count());
+}
+
+#[test]
+fn pomodoro_daily_agg_survives_record_prune() {
+    let c = fresh();
+    let rec = |i: i64| {
+        format!(
+            "{{\"id\":\"a{}\",\"startedAt\":{},\"phase\":\"FOCUS\",\"result\":\"COMPLETED\",\"endedAt\":{},\"plannedMs\":1500000,\"effectiveMs\":1500000,\"createdAt\":{},\"taskId\":\"t1\",\"taskTitle\":\"写代码\",\"interruptions\":[]}}",
+            i,
+            i * 1000,
+            i * 1000 + 1,
+            i * 1000 + 1
+        )
+    };
+    // cap=1：详细记录只留 1 条，但按天聚合应累计 3 次完成
+    for i in 0..3 {
+        db::pomodoro_append_record(&c, &rec(i), 1).unwrap();
+    }
+    let list = db::pomodoro_list_records(&c, 10).unwrap();
+    assert_eq!(list.matches("\"id\"").count(), 1, "detailed records should be pruned to 1");
+    let agg = db::pomodoro_agg_summary(&c, "0000-01-01", "9999-12-31").unwrap();
+    assert_eq!(agg["focusCount"].as_i64().unwrap(), 3);
+    assert_eq!(agg["focusMs"].as_i64().unwrap(), 3 * 1_500_000);
+    assert_eq!(agg["tasks"].as_array().unwrap().len(), 1);
+}
