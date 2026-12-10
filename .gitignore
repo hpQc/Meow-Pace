@@ -30,3 +30,5 @@ captures/
 secrets/
 secrets.*
 google-services.json
+
+docs/demo/
