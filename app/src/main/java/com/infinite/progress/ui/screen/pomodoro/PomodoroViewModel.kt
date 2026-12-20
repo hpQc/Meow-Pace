@@ -9,6 +9,7 @@ import com.infinite.progress.di.ServiceLocator
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -61,9 +62,14 @@ class PomodoroViewModel : ViewModel() {
     val records: StateFlow<List<PomodoroRecord>> = controller.records
     val tasks: StateFlow<List<Task>> = taskRepo.allTasks
 
-    /** 连续完成天数：从 today/昨天往前连续有完成 FOCUS 的天数，随记录变化重算。 */
-    val streak: StateFlow<Int> = records
-        .map { PomodoroStats.streak(it, System.currentTimeMillis()) }
+    /**
+     * 连续完成天数：从 today/昨天往前连续有完成 FOCUS 的天数。
+     * 同时监听记录与 snapshot：跨过当地 04:00 逻辑日边界时，控制器归零轮次会更新 snapshot，
+     * 这里随之用最新墙钟重算 streak，避免页面开着跨天仍卡在旧值。
+     */
+    val streak: StateFlow<Int> = combine(records, snapshot) { rec, _ ->
+        PomodoroStats.streak(rec, System.currentTimeMillis())
+    }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
 
     val settings: StateFlow<PomodoroSettingsUi> = settingsRepo.settings
@@ -93,6 +99,9 @@ class PomodoroViewModel : ViewModel() {
     fun convertToBreak() = controller.convertToBreak()
     fun interrupt(reason: String?, note: String?) = controller.interrupt(reason, note)
     fun reset(saveRecord: Boolean) = controller.reset(saveRecord)
+
+    /** 手动重置轮次：回到第 1 轮专注阶段（不打断正在运行的计时）。 */
+    fun resetCycle() = controller.resetCycle()
     fun selectTask(taskId: String?, title: String?) = controller.selectTask(taskId, title)
 
     /** 一键把当前专注任务标记完成：走 TaskRepository，成功后清空当前任务（未开始时）。 */

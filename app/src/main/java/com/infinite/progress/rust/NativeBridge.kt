@@ -26,6 +26,10 @@ object NativeBridge {
     external fun statsOverview(nowMillis: Long): String
     /** 每日任务累计统计（应做/逾期/已完成=反推）。 */
     external fun dailyTally(nowMillis: Long): String
+    /** 数据页「每日任务 · 补签/编辑」：已结算窗口内每天的打卡状态 + 当前统计 JSON。 */
+    external fun dailyTaskEditList(today: String): String
+    /** 数据页「每日任务 · 补签/编辑」：改某天打卡状态并重算 daily_task_tally，返回是否成功。 */
+    external fun setDailyDayDone(taskId: String, date: String, done: Boolean): Boolean
     external fun heatmapBuckets(year: Int): String
 
     external fun upsertTask(taskJson: String)
@@ -91,4 +95,19 @@ object NativeBridge {
 
     /** 任意区间汇总（打卡/练习/运动）。 */
     external fun rangeStats(from: String, to: String): String
+
+    // 主页框架面板（schema v17）：SOP / PEST·SWOT / 4P 从 DataStore 迁入 SQLite
+    /** 读取框架状态 JSON（如象限要点）；无记录返回空串。 */
+    external fun frameworkGetState(key: String): String
+    external fun frameworkSetState(key: String, value: String)
+    /** 新表是否为空（供旧 DataStore 一次性自动迁移判断）。 */
+    external fun frameworkIsEmpty(): Boolean
+    /** SOP 模板列表 JSON（按 sort/created_at 排序）。 */
+    external fun sopList(): String
+    external fun sopUpsert(itemJson: String)
+    /** 删除 SOP 模板及其历史打卡记录。 */
+    external fun sopDelete(id: String)
+    /** 读取 [from, to] 的 SOP 打卡记录 JSON（日历图按月统计用）。 */
+    external fun sopListLogs(from: String, to: String): String
+    external fun sopSaveLog(logJson: String)
 }

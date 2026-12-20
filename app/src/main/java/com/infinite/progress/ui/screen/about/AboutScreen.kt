@@ -41,10 +41,12 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.infinite.progress.BuildConfig
 import com.infinite.progress.R
+import com.infinite.progress.data.DebugConfig
 import com.infinite.progress.data.Updater
 import com.infinite.progress.di.ServiceLocator
 import com.infinite.progress.ui.component.CollapsibleSection
 import com.infinite.progress.ui.icons.AppIcons
+import com.infinite.progress.util.DateUtils
 import kotlinx.coroutines.launch
 
 private data class VersionEntry(val version: String, val date: String, val items: List<String>)
@@ -52,16 +54,26 @@ private data class VersionEntry(val version: String, val date: String, val items
 /** 每次版本都记一笔，条目尽量短；关于页折叠展示，不占篇幅。 */
 private val VersionLog = listOf(
     VersionEntry(
+        "0.4.8", "12-21",
+        listOf(
+            "任务详情升级为正式二级页面：接入整页推入与预测返回双层跟手过渡，保留备注复制与编辑 / 完成 / 撤回 / 删除等操作",
+            "猫猫提醒补齐四项权限与后台限制（使用情况访问、悬浮窗、忽略电池优化、后台自启动），精确统计今日真实前台用时并支持拦截暂停媒体",
+            "设置页系统权限与后台限制统一归类，精简提示文案并在返回时自动刷新授权状态；优化二级页导航防抖与返回手势",
+            "新增 DSH 局域网联动面板：支持扫码反向配对（动态申请摄像机权限）、开关持久化自动恢复、离线缓存防空数据覆盖与权限精细控制",
+            "留言板与设置对齐：默认 Client ID 改为本机构建注入且界面不回显，填写自定义 ID 可覆盖；槽位 1 内置默认只读、槽位 2 可编辑双向同步",
+            "修复首页归档卡片底部空白条、SOP / PEST·SWOT / 4P 视图支持双击底栏回顶，优化短列表双击回顶平滑度",
+        ),
+    ),
+    VersionEntry(
         "0.4.7", "12-10",
         listOf(
-            "设置新增「开发者 / Debug」模式：开启后顶部显示 DEBUG 提示，支持切换到独立的空测试数据库（重启生效，与日常数据完全隔离），还能导出设备信息、日志与常用命令方便排查问题",
-            "修复桌面小组件：不再把今天已完成的每日任务重复列进待办，进度统计更准确，次日没打开 App 也能正常刷新今日任务",
-            "番茄钟新增 OLED 纯黑省电模式：停留本页且无操作超过设定时间（可选 30/60/120 秒，可关闭）后整页变纯黑，仅保留低亮度倒计时（数字与微光缓慢移动防烧屏），轻触屏幕即可恢复",
-            "番茄钟记录与统计升级：到点即刻保存不丢记录；历史明细清理后，长期统计（番茄数、专注时长、完成率）依然完整保留，用久了也流畅不卡顿",
-            "关于页更新更省心：首页出现 NEW 提示时，点进关于页会自动展示新版本与下载入口，不用再手动点检查",
-            "调整首页 NEW 徽标位置：移到「今日工作台」标题右侧垂直居中，不再和右上角头像挤在一起",
-            "优化页面转场与回顶手感：进入二级页改为整页推入，返回反向跟手、快速松手也有顺滑收尾；双击底栏回顶全程匀速平滑，不再顿一下",
-            "新增「猫猫提醒」与统计联动：支持在设置申请权限、在更多页配置受限应用与时长（按今日用时排序，不能选自己），连续超时会弹出全屏猫猫视频通话来拦截（挂断回桌面、退出自动清理缓存）；数据页新增番茄钟区间汇总、猫猫提醒今日已用与缓存大小，清理缓存也会一并清理网页与更新缓存",
+            "设置新增「开发者 / Debug」模式：支持顶部 DEBUG 提示、独立空测试库与导出调试日志",
+            "修复桌面小组件：已完成的每日任务不再重复计入待办，次日可自动刷新今日任务",
+            "番茄钟新增 OLED 纯黑省电模式：无操作超时后纯黑低亮防烧屏，轻触即可恢复",
+            "番茄钟记录迁入 SQLite 并按天聚合：到点即刻保存，清理历史明细后长期统计仍完整保留",
+            "优化首页 NEW 徽标位置与关于页自动更新展示：点进关于页自动显示新版本与下载入口",
+            "二级页改为整页推入与预测返回跟手过渡，双击底栏平滑回顶",
+            "新增「猫猫提醒」：使用情况监控 + 全屏猫猫视频通话拦截；数据页新增番茄钟汇总、猫猫用时与缓存清理",
         ),
     ),
     VersionEntry(
@@ -198,18 +210,19 @@ private val VersionLog = listOf(
 
 
 private val Licenses = listOf(
+    "本项目自身：喵步同行 / Meow Pace（Infinite Progress，Apache-2.0）",
     "AndroidX Core / Activity / Lifecycle（Apache-2.0）",
     "Jetpack Compose：UI、Foundation、Material3、WindowSizeClass（Apache-2.0）",
     "Navigation Compose（Apache-2.0）",
     "AndroidX SplashScreen（Apache-2.0）",
-    "AndroidX WebKit（Apache-2.0）",
     "DataStore Preferences（Apache-2.0）",
     "Kotlin 标准库 / Kotlin Coroutines（Apache-2.0）",
     "kotlinx.serialization（Apache-2.0）",
     "Coil3 图片加载（Apache-2.0）",
     "OkHttp 网络层（全 App 共用一个 client，Apache-2.0）",
-    "AndroidX Core SplashScreen / Activity Result（Apache-2.0）",
     "AndroidX Lifecycle / ViewModel Compose（Apache-2.0）",
+    "JUnit 4（EPL-1.0，单元测试）",
+    "SQLite（Public Domain，随 rusqlite bundled 编译引入）",
     "Rust：rusqlite（MIT）、serde / serde_json（MIT/Apache-2.0）",
     "Rust：chrono（MIT/Apache-2.0）、uuid（MIT/Apache-2.0）、jni（MIT/Apache-2.0）",
     "Rust：zip（MIT）、sha2（MIT/Apache-2.0）、log / android_logger（MIT/Apache-2.0）",
@@ -221,8 +234,13 @@ fun AboutScreen(versionName: String, onBack: () -> Unit) {
     // 主页每日检测到新版本时会把版本号写进设置；这里读出来，让关于页无需手动点「检查更新」也能看到。
     val settings by ServiceLocator.settingsRepository.settings
         .collectAsStateWithLifecycle(initialValue = null)
-    val today = java.time.LocalDate.now().toString()
-    val knownNewVersion = settings?.let { if (it.updateCheckDate == today) it.newVersionAvailable else null }
+    val today = DateUtils.logicalToday()
+    val knownNewVersion = settings?.let {
+        if (it.updateCheckDate == today) {
+            // 调试模式已关时，残留的模拟 9.9.9 不算更新
+            it.newVersionAvailable?.takeUnless { v -> v == "9.9.9" && !DebugConfig.enabled }
+        } else null
+    }
 
     Scaffold(
         topBar = {
@@ -260,7 +278,7 @@ fun AboutScreen(versionName: String, onBack: () -> Unit) {
                     )
                     Text("版本 $versionName", style = MaterialTheme.typography.bodyMedium)
                     Text(
-                        "更新 2026-12-10",
+                        "更新 2026-12-14",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

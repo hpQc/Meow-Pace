@@ -4,8 +4,15 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>氢基米猫猫 · 记忆大厅视频通话</title>
-  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
-  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <!--
+    这两个 CDN 脚本必须 async：以前是同步脚本，会阻塞 HTML 解析，
+    首次进入/弱网时要等它们下载完才开始解析 1.3MB 的页面（base64 猫猫图全在后面），
+    表现就是「拦截页黑屏好几秒、图片迟迟不出来」。
+    改成 async 后页面结构和图片立刻解析渲染，样式/图标资源到了再补上。
+  -->
+  <script async src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script async src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"
+          onload="try{if(window.lucide)lucide.createIcons();}catch(e){}"></script>
   <style>
     @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+SC:wght@400;500;700;900&display=swap');
 
@@ -162,6 +169,19 @@
 <style id="catNativeFullbleed">
 #phoneShell{max-width:none!important;max-height:none!important;width:100%!important;height:100%!important;border-radius:0!important;border:0!important;box-shadow:none!important;}
 body{background:#000!important;}
+</style>
+<style>
+/* lucide 图标还没加载出来（CDN 未到达 / 断网）时，空 <i data-lucide> 会被渲染成看不见的空盒子，
+   看起来就像「图片缺了一块」。这里先用一个半透明圆点占位，弱网下界面也不会缺块。 */
+i[data-lucide]:empty{
+  display:inline-block;
+  min-width:.9em;
+  min-height:.9em;
+  border-radius:9999px;
+  background:currentColor;
+  opacity:.7;
+  vertical-align:middle;
+}
 </style>
 </head>
 <body>
@@ -1227,11 +1247,25 @@ body{background:#000!important;}
       state.showRig = e.target.checked;
     });
 
-    window.addEventListener('load', () => {
-      if (window.lucide) lucide.createIcons();
+    // =========================================================================
+    // 启动：**不再等 window.load**
+    // 以前整段初始化绑在 load 上，而 load 要等 head 里的 CDN 脚本 + 字体全部就绪：
+    // 弱网/首次进入时 canvas 一直是黑的（用户看到的就是「猫猫图片一直加载不出来」），
+    // 铃声也不会响。这段脚本在 body 末尾，DOM 已经解析完、猫猫图是 base64 随文档就绪，
+    // 所以直接起即可；CDN 的样式/图标晚到只会补样式，不影响画面。
+    // =========================================================================
+    let catBooted = false;
+    function catBoot() {
+      if (catBooted) return;
+      catBooted = true;
+      try { if (window.lucide) lucide.createIcons(); } catch (e) {}
+
       const d = new Date();
-      document.getElementById('statusTime').textContent =
-        `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+      const statusTime = document.getElementById('statusTime');
+      if (statusTime) {
+        statusTime.textContent =
+          `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+      }
 
       if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission !== 'function') {
         attachGyroListener();
@@ -1244,7 +1278,25 @@ body{background:#000!important;}
 
       state.ringInterval = setInterval(playRingtoneBurst, 2200);
       requestAnimationFrame(renderFrame);
-    });
+    }
+
+    // 供原生（CatOverlay）在退出拦截时调用：停掉铃声与音频上下文，避免关掉拦截后还在响
+    window.catPauseAll = function () {
+      try {
+        if (state.ringInterval) {
+          clearInterval(state.ringInterval);
+          state.ringInterval = null;
+        }
+      } catch (e) {}
+      try {
+        if (audioCtx && audioCtx.state === 'running') audioCtx.suspend();
+      } catch (e) {}
+    };
+
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', catBoot, { once: true });
+    }
+    catBoot();
   </script>
 </body>
 </html>

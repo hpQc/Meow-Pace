@@ -52,13 +52,7 @@ class MainActivity : ComponentActivity() {
             // 避免冷启动时在 Application 里被系统的「后台启动前台服务」限制拦掉。
             runCatching {
                 val sc = ServiceLocator.settingsRepository.snapshot()
-                if (sc.catEnabled &&
-                    com.infinite.progress.util.CatUsage.hasUsageAccess(this@MainActivity) &&
-                    com.infinite.progress.util.CatUsage.canDrawOverlay(this@MainActivity) &&
-                    sc.catPackages.isNotBlank()
-                ) {
-                    com.infinite.progress.util.CatWatchService.start(this@MainActivity)
-                }
+                com.infinite.progress.util.CatWatchService.sync(this@MainActivity, sc)
             }
             runCatching {
                 val s = ServiceLocator.settingsRepository.snapshot()

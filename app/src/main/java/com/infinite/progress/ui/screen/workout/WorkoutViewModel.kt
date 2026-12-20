@@ -17,7 +17,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import java.time.LocalDate
 import java.util.UUID
 
 data class WorkoutUiState(
@@ -31,7 +30,7 @@ data class WorkoutUiState(
     val todayEntries: List<WorkoutEntry> = emptyList(),
     val summary: WorkoutSummary = WorkoutSummary(),
     val days: List<DayActivity> = emptyList(),
-    val year: Int = LocalDate.now().year,
+    val year: Int = DateUtils.logicalTodayDate().year,
     /** 非空表示有可撤销操作（按钮文案）。 */
     val undoLabel: String? = null,
     val loading: Boolean = true,

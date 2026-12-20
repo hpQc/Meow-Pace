@@ -1,5 +1,8 @@
 package com.infinite.progress.ui.screen.pomodoro
 
+import java.time.Instant
+import java.time.ZoneId
+
 /**
  * 番茄钟计时状态机（纯 Kotlin，无 Android 依赖，可直接 JVM 单测）。
  *
@@ -19,6 +22,9 @@ enum class PomodoroStatus { IDLE, RUNNING, PAUSED }
 enum class PomodoroResult { COMPLETED, STOPPED, SKIPPED }
 
 private const val MINUTE_MS = 60_000L
+
+/** 番茄轮次的每日重置时刻：当地 04:00。以「04:00 作为一天起点」划分逻辑日。 */
+private const val CYCLE_RESET_HOUR = 4L
 
 /** 计时配置；越界值在 [normalized] 里夹到合法范围（对齐第一版 4.3 的设置表）。 */
 data class PomodoroConfig(
@@ -122,7 +128,12 @@ data class PomodoroRecord(
     val interruptionCount: Int get() = interruptions.size
 
     val interruptionMs: Long
-        get() = interruptions.sumOf { (it.endedAt ?: endedAt) - it.startedAt }
+        // 打断起止点与 endedAt 分属单调钟/墙钟两个时钟域：未结束的打断不能回退用墙钟 endedAt，
+        // 否则会算出巨大甚至负的时长。未闭合按 0 时长计，并逐项 clamp 到非负。
+        get() = interruptions.sumOf { it ->
+            val end = it.endedAt ?: it.startedAt
+            (end - it.startedAt).coerceAtLeast(0L)
+        }
 }
 
 /** 结算产出：新会话 + 记录（记录是否落库由调用方决定，重复 id 会被仓库挡住）。 */
@@ -141,6 +152,18 @@ data class PomodoroAdvance(
 data class PomodoroPosition(val position: Int, val interval: Int, val completed: Int)
 
 object PomodoroTimer {
+
+    /**
+     * 计算墙钟时刻 [wallMs] 所属的「逻辑日」编号：以当地 [CYCLE_RESET_HOUR]（04:00）作为一天的分界。
+     * 例如 03:59 仍属于前一天，04:00 起进入新的一天。用它比较两次采样即可安全识别跨日边界，
+     * 纯函数、可单测；默认使用设备时区（[zone] 仅测试时显式传入以避免环境差异）。
+     */
+    fun cycleEpochDay(wallMs: Long, zone: ZoneId = ZoneId.systemDefault()): Long =
+        Instant.ofEpochMilli(wallMs)
+            .atZone(zone)
+            .minusHours(CYCLE_RESET_HOUR)
+            .toLocalDate()
+            .toEpochDay()
 
     fun newSession(
         id: String,

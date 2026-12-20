@@ -11,7 +11,10 @@ mod tests;
 use jni::objects::{JClass, JString};
 use jni::sys::{jboolean, jint, jlong, jstring};
 use jni::JNIEnv;
-use model::{DayActivity, Exercise, ExercisePlan, OmikujiDraw, Page, Task, TaskQuery, Top5Event, WorkoutEntry};
+use model::{
+    DayActivity, Exercise, ExercisePlan, OmikujiDraw, Page, SopItem, SopLog, Task, TaskQuery,
+    Top5Event, WorkoutEntry,
+};
 use rusqlite::Connection;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::{Mutex, OnceLock};
@@ -30,7 +33,15 @@ fn db() -> Option<&'static AppDb> {
 
 fn with_conn<T>(f: impl FnOnce(&Connection) -> T) -> Option<T> {
     let app = db()?;
-    let guard = app.conn.lock().ok()?;
+    // Mutex 中毒（某次持锁线程 panic）后 `lock().ok()?` 会永久返回 None，整个 DB 层假死。
+    // 改为取回内部 Connection 继续用：SQLite 连接本身没有中毒概念，恢复后仍可安全读写。
+    let guard = match app.conn.lock() {
+        Ok(g) => g,
+        Err(poisoned) => {
+            log::warn!("recovering poisoned DB mutex");
+            poisoned.into_inner()
+        }
+    };
     Some(f(&guard))
 }
 
@@ -284,6 +295,42 @@ pub extern "system" fn Java_com_infinite_progress_rust_NativeBridge_dailyTally(
         .unwrap_or_else(|| "[]".into())
     });
     ret_str(&mut env, out)
+}
+
+/// 数据页「每日任务 · 补签/编辑」：返回每个每日任务已结算窗口内每天的打卡状态 JSON。
+#[no_mangle]
+pub extern "system" fn Java_com_infinite_progress_rust_NativeBridge_dailyTaskEditList(
+    mut env: JNIEnv,
+    _class: JClass,
+    today: JString,
+) -> jstring {
+    let d = read_jstring(&mut env, &today).unwrap_or_default();
+    let out = guard("[]".to_string(), || {
+        with_conn(|c| db::daily_task_edit_list(c, &d))
+            .and_then(|r| r.ok())
+            .map(|v| serde_json::to_string(&v).unwrap_or_else(|_| "[]".into()))
+            .unwrap_or_else(|| "[]".into())
+    });
+    ret_str(&mut env, out)
+}
+
+/// 数据页「每日任务 · 补签/编辑」：把某天改成已打卡/未打卡并重算 daily_task_tally。
+#[no_mangle]
+pub extern "system" fn Java_com_infinite_progress_rust_NativeBridge_setDailyDayDone(
+    mut env: JNIEnv,
+    _class: JClass,
+    task_id: JString,
+    date: JString,
+    done: jboolean,
+) -> jboolean {
+    let id = read_jstring(&mut env, &task_id).unwrap_or_default();
+    let d = read_jstring(&mut env, &date).unwrap_or_default();
+    let ok = guard(false, || {
+        with_conn(|c| db::set_daily_day_done(c, &id, &d, done != 0))
+            .and_then(|r| r.ok())
+            .unwrap_or(false)
+    });
+    jbool(ok)
 }
 
 #[no_mangle]
@@ -778,4 +825,120 @@ pub extern "system" fn Java_com_infinite_progress_rust_NativeBridge_pomodoroAggS
             .unwrap_or_else(|| "{}".into())
     });
     ret_str(&mut env, out)
+}
+
+// ---- 主页框架面板（schema v17）：SOP / PEST·SWOT / 4P ----
+
+#[no_mangle]
+pub extern "system" fn Java_com_infinite_progress_rust_NativeBridge_frameworkGetState(
+    mut env: JNIEnv,
+    _class: JClass,
+    key: JString,
+) -> jstring {
+    let k = read_jstring(&mut env, &key).unwrap_or_default();
+    let out = guard(String::new(), || {
+        with_conn(|c| db::framework_state_get(c, &k))
+            .and_then(|r| r.ok())
+            .flatten()
+            .unwrap_or_default()
+    });
+    ret_str(&mut env, out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_infinite_progress_rust_NativeBridge_frameworkSetState(
+    mut env: JNIEnv,
+    _class: JClass,
+    key: JString,
+    value: JString,
+) {
+    let k = read_jstring(&mut env, &key).unwrap_or_default();
+    let v = read_jstring(&mut env, &value).unwrap_or_default();
+    let _ = guard((), || {
+        let _ = with_conn(|c| db::framework_state_set(c, &k, &v));
+    });
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_infinite_progress_rust_NativeBridge_frameworkIsEmpty(
+    _env: JNIEnv,
+    _class: JClass,
+) -> jboolean {
+    guard(0, || {
+        jbool(
+            with_conn(db::framework_is_empty)
+                .and_then(|r| r.ok())
+                .unwrap_or(false),
+        )
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_infinite_progress_rust_NativeBridge_sopList(
+    mut env: JNIEnv,
+    _class: JClass,
+) -> jstring {
+    let out = guard("[]".to_string(), || {
+        let list: Vec<SopItem> =
+            with_conn(db::list_sop_items).and_then(|r| r.ok()).unwrap_or_default();
+        serde_json::to_string(&list).unwrap_or_else(|_| "[]".into())
+    });
+    ret_str(&mut env, out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_infinite_progress_rust_NativeBridge_sopUpsert(
+    mut env: JNIEnv,
+    _class: JClass,
+    item_json: JString,
+) {
+    let json = read_jstring(&mut env, &item_json).unwrap_or_default();
+    let _ = guard((), || {
+        if let Ok(item) = serde_json::from_str::<SopItem>(&json) {
+            let _ = with_conn(|c| db::upsert_sop_item(c, &item));
+        }
+    });
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_infinite_progress_rust_NativeBridge_sopDelete(
+    mut env: JNIEnv,
+    _class: JClass,
+    id: JString,
+) {
+    let idv = read_jstring(&mut env, &id).unwrap_or_default();
+    let _ = guard((), || {
+        let _ = with_conn(|c| db::delete_sop_item(c, &idv));
+    });
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_infinite_progress_rust_NativeBridge_sopListLogs(
+    mut env: JNIEnv,
+    _class: JClass,
+    from: JString,
+    to: JString,
+) -> jstring {
+    let f = read_jstring(&mut env, &from).unwrap_or_else(|| "0000-01-01".into());
+    let t = read_jstring(&mut env, &to).unwrap_or_else(|| "9999-12-31".into());
+    let out = guard("[]".to_string(), || {
+        let list: Vec<SopLog> =
+            with_conn(|c| db::list_sop_logs(c, &f, &t)).and_then(|r| r.ok()).unwrap_or_default();
+        serde_json::to_string(&list).unwrap_or_else(|_| "[]".into())
+    });
+    ret_str(&mut env, out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_infinite_progress_rust_NativeBridge_sopSaveLog(
+    mut env: JNIEnv,
+    _class: JClass,
+    log_json: JString,
+) {
+    let json = read_jstring(&mut env, &log_json).unwrap_or_default();
+    let _ = guard((), || {
+        if let Ok(log) = serde_json::from_str::<SopLog>(&json) {
+            let _ = with_conn(|c| db::save_sop_log(c, &log));
+        }
+    });
 }

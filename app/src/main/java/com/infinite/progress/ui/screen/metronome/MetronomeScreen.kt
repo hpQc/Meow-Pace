@@ -2,8 +2,15 @@
 
 package com.infinite.progress.ui.screen.metronome
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -20,12 +27,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
@@ -34,158 +41,742 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.infinite.progress.ui.component.HeatmapSection
 import com.infinite.progress.ui.component.ScrollToTopEffect
 import com.infinite.progress.ui.icons.AppIcons
+import kotlinx.coroutines.delay
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 private val COMMON_SIGNATURES = listOf(
     2 to 4, 3 to 4, 4 to 4, 5 to 4, 6 to 8, 7 to 8, 9 to 8, 12 to 8,
 )
 
+private const val FOCUS_IDLE_TIMEOUT_MS = 30_000L
+
 @Composable
 fun MetronomeScreen(vm: MetronomeViewModel = viewModel()) {
     val ui by vm.ui.collectAsStateWithLifecycle()
     val beat by vm.beat.collectAsStateWithLifecycle()
+    val elapsedSec by vm.elapsedSec.collectAsStateWithLifecycle()
 
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val landscape = maxWidth > maxHeight
-        if (landscape) {
-            // 横屏：左轮盘右控制，轮盘尺寸封顶，避免被拉成巨盘
-            Row(
-                Modifier.fillMaxSize().padding(16.dp),
-                horizontalArrangement = Arrangement.spacedBy(20.dp),
-            ) {
-                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                    MetronomeDial(ui = ui, currentBeat = beat, onBpm = vm::setBpm, maxSize = 300.dp)
-                }
-                Column(
-                    Modifier
-                        .weight(1f)
-                        .fillMaxSize()
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    TransportBar(ui, vm::toggle, vm::nudgeBpm, vm::tapTempo)
-                    SignaturePicker(ui, vm::setSignature, vm::setSubdivision)
-                    StatsRow(ui)
-                    Column {
-                        Text("练习热力图", style = MaterialTheme.typography.titleLarge)
-                        Spacer(Modifier.height(8.dp))
-                        HeatmapSection(ui.year, ui.days, todayPrefix = "已练习", todayUnit = "分钟")
-                    }
-                }
+    var focusMode by remember { mutableStateOf(false) }
+    var lastActivityMs by remember { mutableStateOf(System.currentTimeMillis()) }
+    val beatPulse = rememberBeatPulse(beat)
+
+    // 停留本页无操作超过 30 秒自动进入专注放大模式（运行中或仅停留都生效）。
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(1_000)
+            if (!focusMode && System.currentTimeMillis() - lastActivityMs >= FOCUS_IDLE_TIMEOUT_MS) {
+                focusMode = true
             }
-        } else {
-            val listState = com.infinite.progress.ui.nav.rememberTabLazyState("feature3:metronome")
-            ScrollToTopEffect(listState)
-            Box(Modifier.fillMaxSize()) {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                item(key = "dial") {
-                    Surface(
-                        shape = RoundedCornerShape(28.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainer,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            Modifier.fillMaxWidth().padding(16.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            MetronomeDial(ui = ui, currentBeat = beat, onBpm = vm::setBpm, maxSize = 280.dp)
-                            Spacer(Modifier.height(12.dp))
-                            TransportBar(ui, vm::toggle, vm::nudgeBpm, vm::tapTempo)
-                        }
+        }
+    }
+
+    val exitFocus: () -> Unit = {
+        focusMode = false
+        lastActivityMs = System.currentTimeMillis()
+    }
+    val enterFocus: () -> Unit = {
+        focusMode = true
+        lastActivityMs = System.currentTimeMillis()
+    }
+    val onBeatsChange: (Int) -> Unit = { beats -> vm.setSignature(beats, ui.noteValue) }
+    val onCycleSignature: () -> Unit = {
+        val idx = COMMON_SIGNATURES.indexOfFirst { it.first == ui.beats && it.second == ui.noteValue }
+        val next = COMMON_SIGNATURES[(idx + 1).mod(COMMON_SIGNATURES.size)]
+        vm.setSignature(next.first, next.second)
+    }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        // Initial 阶段只旁路观察，不拦截子组件点击/拖动
+                        awaitPointerEvent(PointerEventPass.Initial)
+                        lastActivityMs = System.currentTimeMillis()
                     }
                 }
-                item(key = "signature") {
-                    Surface(
-                        shape = RoundedCornerShape(24.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainer,
-                        modifier = Modifier.fillMaxWidth(),
+            },
+    ) {
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val landscape = maxWidth > maxHeight
+            val screenHeight = maxHeight
+            if (focusMode) {
+                FocusMetronome(
+                    ui = ui,
+                    beat = beat,
+                    beatPulse = beatPulse,
+                    elapsedSec = elapsedSec,
+                    landscape = landscape,
+                    maxWidth = maxWidth,
+                    maxHeight = maxHeight,
+                    onBpm = vm::setBpm,
+                    onCommit = vm::commitBpm,
+                    onBeatsChange = onBeatsChange,
+                    onToggle = vm::toggle,
+                    onStop = vm::stop,
+                    onExit = exitFocus,
+                )
+            } else if (landscape) {
+                // 横屏：左侧节拍灯 + 圆环调盘，右侧拍号/统计/热力图
+                Row(
+                    Modifier.fillMaxSize().padding(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(20.dp),
+                ) {
+                    Column(
+                        Modifier.weight(1f).fillMaxHeight(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        BeatLampRow(
+                            ui = ui,
+                            currentBeat = beat,
+                            pulse = beatPulse,
+                            large = false,
+                            onBeatsChange = onBeatsChange,
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        MetronomeDial(
+                            ui = ui,
+                            pulse = beatPulse,
+                            onBpm = vm::setBpm,
+                            onCommit = vm::commitBpm,
+                            maxSize = minOf(260.dp, screenHeight * 0.44f).coerceAtLeast(140.dp),
+                            large = false,
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        TransportBar(
+                            ui = ui,
+                            elapsedSec = elapsedSec,
+                            onToggle = vm::toggle,
+                            onStop = vm::stop,
+                            onTap = vm::tapTempo,
+                            onZoom = enterFocus,
+                            onCycleSignature = onCycleSignature,
+                        )
+                    }
+                    Column(
+                        Modifier
+                            .weight(1f)
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         SignaturePicker(ui, vm::setSignature, vm::setSubdivision)
+                        StatsRow(ui)
+                        MetronomeHeatmapCard(ui)
                     }
                 }
-                item(key = "overview") { StatsRow(ui) }
-                item(key = "heat") {
-                    Column {
-                        Text("练习热力图", style = MaterialTheme.typography.titleLarge)
-                        Spacer(Modifier.height(8.dp))
-                        HeatmapSection(ui.year, ui.days, todayPrefix = "已练习", todayUnit = "分钟")
+            } else {
+                val listState = com.infinite.progress.ui.nav.rememberTabLazyState("feature3:metronome")
+                ScrollToTopEffect(listState)
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    item(key = "dial") {
+                        Surface(
+                            shape = RoundedCornerShape(28.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                Modifier.fillMaxWidth().padding(16.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                BeatLampRow(
+                                    ui = ui,
+                                    currentBeat = beat,
+                                    pulse = beatPulse,
+                                    large = false,
+                                    onBeatsChange = onBeatsChange,
+                                )
+                                Spacer(Modifier.height(10.dp))
+                                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                    MetronomeDial(
+                                        ui = ui,
+                                        pulse = beatPulse,
+                                        onBpm = vm::setBpm,
+                                        onCommit = vm::commitBpm,
+                                        maxSize = 280.dp,
+                                        large = false,
+                                    )
+                                }
+                                Spacer(Modifier.height(10.dp))
+                                TransportBar(
+                                    ui = ui,
+                                    elapsedSec = elapsedSec,
+                                    onToggle = vm::toggle,
+                                    onStop = vm::stop,
+                                    onTap = vm::tapTempo,
+                                    onZoom = enterFocus,
+                                    onCycleSignature = onCycleSignature,
+                                )
+                            }
+                        }
+                    }
+                    item(key = "signature") {
+                        Surface(
+                            shape = RoundedCornerShape(24.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            SignaturePicker(ui, vm::setSignature, vm::setSubdivision)
+                        }
+                    }
+                    item(key = "overview") { StatsRow(ui) }
+                    item(key = "heat") { MetronomeHeatmapCard(ui) }
+                    item(key = "tips") {
+                        Text(
+                            "上方 ─/+ 调拍数，拖圆环调盘调 BPM（转满 6 圈全量程），连点 Tap 测速；30 秒无操作自动放大，点空白处恢复喵",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(bottom = 24.dp),
+                        )
                     }
                 }
-                item(key = "tips") {
-                    Text(
-                        "转圆盘或点 +/− 调 BPM，跟拍子连点 Tap 可测速喵",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(bottom = 24.dp),
-                    )
-                }
-            }
             }
         }
     }
 }
 
-/** 播放/停止 + BPM 微调 + Tap，放在圆盘外，避免遮挡与"中心按钮有点抽象喵"。 */
+/** 节拍器底部「练习热力图」卡片：与首页/运动页统一为 24dp 圆角 + surfaceContainer 背景。 */
+@Composable
+private fun MetronomeHeatmapCard(ui: MetronomeUiState) {
+    Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(16.dp)) {
+            Text("练习热力图", style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(8.dp))
+            HeatmapSection(ui.year, ui.days, todayPrefix = "已练习", todayUnit = "分钟")
+        }
+    }
+}
+
+/** 每一拍触发一次 1 → 0 的脉冲值，仅在 Canvas / graphicsLayer 内读取，避免整页重组。 */
+@Composable
+private fun rememberBeatPulse(beat: Int): Animatable<Float, AnimationVector1D> {
+    val anim = remember { Animatable(0f) }
+    LaunchedEffect(beat) {
+        if (beat >= 0) {
+            anim.snapTo(1f)
+            anim.animateTo(0f, tween(durationMillis = 280, easing = LinearEasing))
+        }
+    }
+    return anim
+}
+
+/**
+ * 上方并排节拍灯行：`−` + 横向大圆点 + `+`。
+ * 当前拍显著放大（高亮 + 外圈脉冲光晕），第 1 拍强拍单独配色。
+ */
+@Composable
+private fun BeatLampRow(
+    ui: MetronomeUiState,
+    currentBeat: Int,
+    pulse: Animatable<Float, AnimationVector1D>,
+    large: Boolean,
+    onBeatsChange: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val beats = ui.beats.coerceIn(1, 16)
+    val primary = MaterialTheme.colorScheme.primary
+    val tertiary = MaterialTheme.colorScheme.tertiary
+    val neutral = MaterialTheme.colorScheme.onSurfaceVariant
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        FilledTonalIconButton(
+            onClick = { onBeatsChange(beats - 1) },
+            enabled = beats > 1,
+            modifier = Modifier.size(if (large) 44.dp else 38.dp),
+        ) {
+            Icon(AppIcons.Remove, contentDescription = "减少每小节拍数")
+        }
+        BoxWithConstraints(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+            val gap = when {
+                beats <= 6 -> if (large) 10.dp else 8.dp
+                beats <= 10 -> 5.dp
+                else -> 2.dp
+            }
+            val maxDot = if (large) 46.dp else 34.dp
+            val raw = (maxWidth - gap * (beats - 1)) / beats.toFloat()
+            val dot = raw.coerceIn(8.dp, maxDot)
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(gap, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                for (i in 0 until beats) {
+                    val active = ui.running && i == currentBeat
+                    val isDownbeat = i == 0
+                    Box(Modifier.size(dot), contentAlignment = Alignment.Center) {
+                        Canvas(Modifier.fillMaxSize()) {
+                            val c = Offset(size.width / 2f, size.height / 2f)
+                            val maxR = size.minDimension / 2f
+                            val p = pulse.value
+                            if (active) {
+                                val accent = if (isDownbeat) primary else tertiary
+                                drawCircle(
+                                    brush = Brush.radialGradient(
+                                        colors = listOf(
+                                            accent.copy(alpha = 0.55f * (0.6f + 0.4f * p)),
+                                            accent.copy(alpha = 0.24f * (0.5f + 0.5f * p)),
+                                            Color.Transparent,
+                                        ),
+                                        center = c,
+                                        radius = maxR,
+                                    ),
+                                    radius = maxR,
+                                    center = c,
+                                )
+                                drawCircle(
+                                    color = accent.copy(alpha = 0.55f + 0.45f * p),
+                                    radius = maxR * (0.86f + 0.10f * p),
+                                    center = c,
+                                    style = Stroke(width = maxR * 0.14f),
+                                )
+                                drawCircle(
+                                    color = accent,
+                                    radius = maxR * (0.72f + 0.08f * p),
+                                    center = c,
+                                )
+                                drawCircle(
+                                    color = Color.White.copy(alpha = 0.34f),
+                                    radius = maxR * 0.16f,
+                                    center = Offset(c.x - maxR * 0.22f, c.y - maxR * 0.22f),
+                                )
+                            } else {
+                                val base = if (isDownbeat) primary else neutral
+                                val alpha = if (isDownbeat) {
+                                    if (ui.running) 0.82f else 0.95f
+                                } else {
+                                    0.42f
+                                }
+                                drawCircle(
+                                    color = base.copy(alpha = 0.16f),
+                                    radius = maxR * 0.78f,
+                                    center = c,
+                                    style = Stroke(width = maxR * 0.10f),
+                                )
+                                drawCircle(
+                                    color = base.copy(alpha = alpha),
+                                    radius = maxR * (if (isDownbeat) 0.46f else 0.34f),
+                                    center = c,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        FilledTonalIconButton(
+            onClick = { onBeatsChange(beats + 1) },
+            enabled = beats < 16,
+            modifier = Modifier.size(if (large) 44.dp else 38.dp),
+        ) {
+            Icon(AppIcons.Add, contentDescription = "增加每小节拍数")
+        }
+    }
+}
+
+/** 控制栏：练习计时 mm:ss 居中 + 拍号 / 播放·暂停 / 停止 / Tap / 放大（未放大模式按键加大，易盲按防误触）。 */
 @Composable
 private fun TransportBar(
     ui: MetronomeUiState,
+    elapsedSec: Int,
     onToggle: () -> Unit,
-    onNudge: (Int) -> Unit,
+    onStop: () -> Unit,
     onTap: () -> Unit,
+    onZoom: () -> Unit,
+    onCycleSignature: () -> Unit,
 ) {
-    Row(
+    val timeText = "%02d:%02d".format(elapsedSec / 60, elapsedSec % 60)
+    val canReset = ui.running || elapsedSec > 0
+    Column(
         Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        FilledTonalIconButton(onClick = { onNudge(-1) }, modifier = Modifier.size(52.dp)) {
-            Icon(AppIcons.Remove, contentDescription = "BPM 减 1")
+        // 练习计时 mm:ss 居中显示（拍号已移至下方按钮行右侧，避免重复）
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            Text(
+                text = timeText,
+                fontSize = 26.sp,
+                lineHeight = 30.sp,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.semantics { contentDescription = "练习计时 $timeText" },
+            )
         }
-        Button(
-            onClick = onToggle,
-            shape = CircleShape,
-            modifier = Modifier.weight(1f).height(56.dp),
+        // 主按钮「开始/暂停」居中突出，附属功能对称分列左右，避免误触。
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceEvenly,
+        ) {
+            // 左侧：Tap 测速
+            Box(
+                Modifier
+                    .size(50.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .clickable(onClick = onTap)
+                    .semantics { contentDescription = "Tap 测速" },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    "Tap",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+            // 左侧：停止
+            Box(
+                Modifier
+                    .size(50.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .clickable(enabled = canReset, onClick = onStop)
+                    .semantics { contentDescription = "重置计时" },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = AppIcons.Close,
+                    contentDescription = null,
+                    tint = if (canReset) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                    },
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+            // 正中间：播放 / 暂停（64dp 大主按钮）
+            Box(
+                Modifier
+                    .size(64.dp)
+                    .clip(CircleShape)
+                    .background(
+                        if (ui.running) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
+                    )
+                    .clickable(onClick = onToggle)
+                    .semantics { contentDescription = if (ui.running) "暂停" else "播放" },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = if (ui.running) AppIcons.Pause else AppIcons.Play,
+                    contentDescription = null,
+                    tint = if (ui.running) MaterialTheme.colorScheme.onTertiary else MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.size(30.dp),
+                )
+            }
+            // 右侧：拍号切换
+            Box(
+                Modifier
+                    .size(50.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .clickable(onClick = onCycleSignature)
+                    .semantics { contentDescription = "当前拍号 ${ui.signature}，点击切换" },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    ui.signature,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+            // 右侧：手动进入专注放大模式
+            Box(
+                Modifier
+                    .size(50.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .clickable(onClick = onZoom)
+                    .semantics { contentDescription = "进入放大模式" },
+                contentAlignment = Alignment.Center,
+            ) {
+                FullscreenGlyph(
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FullscreenGlyph(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val arm = size.minDimension * 0.34f
+        val stroke = size.minDimension * 0.11f
+        // 左上
+        drawLine(color, Offset(0f, arm), Offset(0f, 0f), strokeWidth = stroke, cap = StrokeCap.Round)
+        drawLine(color, Offset(0f, 0f), Offset(arm, 0f), strokeWidth = stroke, cap = StrokeCap.Round)
+        // 右上
+        drawLine(color, Offset(w - arm, 0f), Offset(w, 0f), strokeWidth = stroke, cap = StrokeCap.Round)
+        drawLine(color, Offset(w, 0f), Offset(w, arm), strokeWidth = stroke, cap = StrokeCap.Round)
+        // 左下
+        drawLine(color, Offset(0f, h - arm), Offset(0f, h), strokeWidth = stroke, cap = StrokeCap.Round)
+        drawLine(color, Offset(0f, h), Offset(arm, h), strokeWidth = stroke, cap = StrokeCap.Round)
+        // 右下
+        drawLine(color, Offset(w - arm, h), Offset(w, h), strokeWidth = stroke, cap = StrokeCap.Round)
+        drawLine(color, Offset(w, h - arm), Offset(w, h), strokeWidth = stroke, cap = StrokeCap.Round)
+    }
+}
+
+/**
+ * 专注放大模式：只保留顶部并排大节拍灯 + 超大 BPM 圆环 + 极简播放/停止；
+ * 拍号 / 设置收成右上角独立一行的两个小圆点（不再叠在节拍灯行 `+` 按钮上）。
+ * 练习时间 mm:ss 清晰居中显示在圆环与播放按钮之间。点击空白处或角落小圆点恢复完整界面并重置 30 秒空闲计时。
+ */
+@Composable
+private fun FocusMetronome(
+    ui: MetronomeUiState,
+    beat: Int,
+    beatPulse: Animatable<Float, AnimationVector1D>,
+    elapsedSec: Int,
+    landscape: Boolean,
+    maxWidth: Dp,
+    maxHeight: Dp,
+    onBpm: (Int) -> Unit,
+    onCommit: () -> Unit,
+    onBeatsChange: (Int) -> Unit,
+    onToggle: () -> Unit,
+    onStop: () -> Unit,
+    onExit: () -> Unit,
+) {
+    Box(Modifier.fillMaxSize()) {
+        // 点击空白处恢复完整界面
+        Box(
+            Modifier
+                .fillMaxSize()
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onExit,
+                )
+                .semantics { contentDescription = "点击空白处恢复完整界面" },
+        )
+        Column(Modifier.fillMaxSize()) {
+            // 拍号 / 设置收成右上角小圆点：独占顶行，与节拍灯行的 + 按钮完全错开（修 4/4 标签遮挡 +）。
+            Row(
+                Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 12.dp),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CornerDot(description = "当前拍号 ${ui.signature}，点击恢复完整界面", onClick = onExit) {
+                    Text(
+                        ui.signature,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                CornerDot(description = "设置，点击恢复完整界面", onClick = onExit) {
+                    Icon(
+                        AppIcons.Settings,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+
+            if (landscape) {
+                Row(
+                    Modifier.weight(1f).fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(24.dp),
+                ) {
+                    Column(
+                        Modifier.weight(1f),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        BeatLampRow(
+                            ui = ui,
+                            currentBeat = beat,
+                            pulse = beatPulse,
+                            large = true,
+                            onBeatsChange = onBeatsChange,
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        val dialMax = minOf(maxWidth * 0.44f, maxHeight * 0.62f).coerceAtLeast(150.dp)
+                        MetronomeDial(
+                            ui = ui,
+                            pulse = beatPulse,
+                            onBpm = onBpm,
+                            onCommit = onCommit,
+                            maxSize = dialMax,
+                            large = true,
+                        )
+                    }
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        FocusTimeText(elapsedSec)
+                        FocusTransport(ui = ui, elapsedSec = elapsedSec, onToggle = onToggle, onStop = onStop)
+                    }
+                }
+            } else {
+                Column(
+                    Modifier.weight(1f).fillMaxWidth().padding(horizontal = 20.dp).padding(top = 4.dp, bottom = 28.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    BeatLampRow(
+                        ui = ui,
+                        currentBeat = beat,
+                        pulse = beatPulse,
+                        large = true,
+                        onBeatsChange = onBeatsChange,
+                    )
+                    Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        val dialMax = minOf(maxWidth - 48.dp, maxHeight * 0.56f).coerceAtLeast(150.dp)
+                        MetronomeDial(
+                            ui = ui,
+                            pulse = beatPulse,
+                            onBpm = onBpm,
+                            onCommit = onCommit,
+                            maxSize = dialMax,
+                            large = true,
+                        )
+                    }
+                    FocusTimeText(elapsedSec)
+                    Spacer(Modifier.height(8.dp))
+                    FocusTransport(ui = ui, elapsedSec = elapsedSec, onToggle = onToggle, onStop = onStop)
+                }
+            }
+        }
+    }
+}
+
+/** 放大模式下的练习计时：大号 mm:ss 清晰居中，独立一行，不遮挡圆环或按钮。 */
+@Composable
+private fun FocusTimeText(elapsedSec: Int) {
+    val timeText = "%02d:%02d".format(elapsedSec / 60, elapsedSec % 60)
+    Text(
+        text = timeText,
+        fontSize = 30.sp,
+        lineHeight = 34.sp,
+        fontWeight = FontWeight.SemiBold,
+        textAlign = TextAlign.Center,
+        color = MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier.semantics { contentDescription = "练习计时 $timeText" },
+    )
+}
+
+@Composable
+private fun CornerDot(
+    description: String,
+    onClick: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    Box(
+        Modifier
+            .size(38.dp)
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .clickable(onClick = onClick)
+            .semantics { contentDescription = description },
+        contentAlignment = Alignment.Center,
+    ) { content() }
+}
+
+@Composable
+private fun FocusTransport(
+    ui: MetronomeUiState,
+    elapsedSec: Int,
+    onToggle: () -> Unit,
+    onStop: () -> Unit,
+) {
+    val canReset = ui.running || elapsedSec > 0
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(20.dp),
+    ) {
+        Box(
+            Modifier
+                .size(72.dp)
+                .clip(CircleShape)
+                .background(
+                    if (ui.running) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
+                )
+                .clickable(onClick = onToggle)
+                .semantics { contentDescription = if (ui.running) "暂停" else "播放" },
+            contentAlignment = Alignment.Center,
         ) {
             Icon(
                 imageVector = if (ui.running) AppIcons.Pause else AppIcons.Play,
                 contentDescription = null,
-                modifier = Modifier.size(20.dp),
+                tint = if (ui.running) MaterialTheme.colorScheme.onTertiary else MaterialTheme.colorScheme.onPrimary,
+                modifier = Modifier.size(32.dp),
             )
-            Spacer(Modifier.width(8.dp))
-            Text(if (ui.running) "停止" else "开始", style = MaterialTheme.typography.titleMedium)
         }
-        FilledTonalIconButton(onClick = { onNudge(1) }, modifier = Modifier.size(52.dp)) {
-            Icon(AppIcons.Add, contentDescription = "BPM 加 1")
-        }
-        FilledTonalIconButton(onClick = onTap, modifier = Modifier.size(52.dp)) {
-            Text("Tap", style = MaterialTheme.typography.labelMedium)
+        Box(
+            Modifier
+                .size(54.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                .clickable(enabled = canReset, onClick = onStop)
+                .semantics { contentDescription = "重置计时" },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = AppIcons.Close,
+                contentDescription = null,
+                tint = if (canReset) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                },
+                modifier = Modifier.size(22.dp),
+            )
         }
     }
 }
@@ -289,114 +880,186 @@ private fun MetricCard(label: String, value: String, unit: String, modifier: Mod
     }
 }
 
+private fun tempoTerm(bpm: Int): String = when {
+    bpm < 40 -> "Grave"
+    bpm < 60 -> "Largo"
+    bpm < 76 -> "Adagio"
+    bpm < 108 -> "Andante"
+    bpm < 120 -> "Moderato"
+    bpm < 156 -> "Allegro"
+    bpm < 176 -> "Vivace"
+    else -> "Presto"
+}
+
 /**
- * BPM 圆盘：中心显示 BPM 数字，外圈是拍点指示（当前拍高亮放大），
- * 拖动圆盘任意位置改变 BPM。
+ * 一整圈 360° 连续渐变色 BPM 圆环（不再切成 6 段）：
+ *  - 圆环轨道上绘制跟随当前 BPM 的滑块小球（清晰描边 + 微光），一眼知道滑到哪里；
+ *  - 环形拖动需要连续转满 6 圈才覆盖 20–300 BPM 全量程（每圈 ≈ 46.67 BPM），细调很精准；
+ *  - 中心大号显示 BPM + 超大数字 + 速度术语，每拍轻微脉动/发光。
  */
 @Composable
 private fun MetronomeDial(
     ui: MetronomeUiState,
-    currentBeat: Int,
+    pulse: Animatable<Float, AnimationVector1D>,
     onBpm: (Int) -> Unit,
-    maxSize: androidx.compose.ui.unit.Dp,
+    onCommit: () -> Unit,
+    maxSize: Dp,
+    large: Boolean,
 ) {
     val primary = MaterialTheme.colorScheme.primary
     val track = MaterialTheme.colorScheme.surfaceVariant
     val onSurface = MaterialTheme.colorScheme.onSurface
     val tertiary = MaterialTheme.colorScheme.tertiary
+    val surface = MaterialTheme.colorScheme.surface
 
-    // 修复：pointerInput(Unit) 会捕获首次的 bpm 导致后续拖动都用旧值 → 用 rememberUpdatedState
     val latestBpm by rememberUpdatedState(ui.bpm)
-    var lastAngle by remember { mutableFloatStateOf(Float.NaN) }
+    val latestOnBpm by rememberUpdatedState(onBpm)
+    val latestOnCommit by rememberUpdatedState(onCommit)
 
     Box(
         Modifier
             .sizeIn(maxWidth = maxSize, maxHeight = maxSize)
             .aspectRatio(1f)
             .pointerInput(Unit) {
+                var startBpm = 0f
+                var lastAngle = Float.NaN
+                var circularDelta = 0f
+                // 6 圈覆盖全量程 20–300 BPM：每转 1 圈 ≈ 46.67 BPM，细调非常精准。
+                val bpmPerTurn = 280f / 6f
                 detectDragGestures(
                     onDragStart = { pos ->
+                        circularDelta = 0f
+                        startBpm = latestBpm.toFloat()
                         lastAngle = angleOf(pos, size.width / 2f, size.height / 2f)
                     },
-                    onDragEnd = { lastAngle = Float.NaN },
-                    onDragCancel = { lastAngle = Float.NaN },
+                    onDragEnd = {
+                        lastAngle = Float.NaN
+                        latestOnCommit()
+                    },
+                    onDragCancel = {
+                        lastAngle = Float.NaN
+                        latestOnCommit()
+                    },
                 ) { change, _ ->
                     val cx = size.width / 2f
                     val cy = size.height / 2f
                     val a = angleOf(change.position, cx, cy)
                     if (!lastAngle.isNaN()) {
-                        var delta = a - lastAngle
-                        if (delta > 180f) delta -= 360f
-                        if (delta < -180f) delta += 360f
-                        // 一整圈 = 280 BPM
-                        val step = (delta / 360f * 280f)
-                        if (kotlin.math.abs(step) >= 1f) {
-                            onBpm((latestBpm + step).toInt())
-                        }
+                        var d = a - lastAngle
+                        if (d > 180f) d -= 360f
+                        if (d < -180f) d += 360f
+                        circularDelta += d
+                        // 连续转满 6 圈 = 280 BPM（每圈 ≈ 46.67 BPM），不再锁死横向/纵向分支，360° 起手都丝滑
+                        latestOnBpm((startBpm + circularDelta / 360f * bpmPerTurn).roundToInt().coerceIn(20, 300))
                     }
                     lastAngle = a
                     change.consume()
                 }
             }
-            .semantics { contentDescription = "BPM 圆盘，当前 ${ui.bpm}，拖动调节" },
+            .semantics { contentDescription = "BPM 圆环调盘，当前 ${ui.bpm}，环形拖动 6 圈覆盖全量程" },
         contentAlignment = Alignment.Center,
     ) {
         Canvas(Modifier.fillMaxSize()) {
             val radius = size.minDimension / 2f
             val ring = radius * 0.80f
+            val stroke = radius * 0.085f
+            val p = pulse.value
+            if (p > 0.001f) {
+                drawCircle(
+                    color = primary.copy(alpha = 0.10f + 0.16f * p),
+                    radius = ring,
+                    center = center,
+                    style = Stroke(width = stroke * (1.6f + 0.6f * p)),
+                )
+            }
 
-            drawCircle(color = track, radius = ring, style = Stroke(width = radius * 0.09f))
-
-            // BPM 进度弧
             val frac = ((ui.bpm - 20) / 280f).coerceIn(0f, 1f)
-            drawArc(
+            // 一整圈 360° 连续渐变色圆环：不再切成 6 段，首尾同色所以 12 点处接缝也是连续的。
+            drawCircle(
+                color = track,
+                radius = ring,
+                center = center,
+                style = Stroke(width = stroke),
+            )
+            val ringBrush = Brush.sweepGradient(
+                colors = listOf(primary, tertiary, primary),
+                center = center,
+            )
+            rotate(degrees = -90f, pivot = center) {
+                drawCircle(
+                    brush = ringBrush,
+                    radius = ring,
+                    center = center,
+                    style = Stroke(width = stroke, cap = StrokeCap.Round),
+                )
+            }
+
+            // 拖动指引小球（滑块）：1:1 跟随「当前圈内相位」（每转满 1 圈 ≈ 46.67 BPM），滑到哪小球就在哪。
+            val bpmPerTurn = 280f / 6f
+            val turnFrac = (((ui.bpm - 20f).coerceAtLeast(0f)) % bpmPerTurn) / bpmPerTurn
+            val ballAngle = Math.toRadians(-90.0 + 360.0 * turnFrac)
+            val ballCenter = Offset(
+                x = center.x + (cos(ballAngle) * ring).toFloat(),
+                y = center.y + (sin(ballAngle) * ring).toFloat(),
+            )
+            val ballRadius = stroke * 0.78f
+            drawCircle(
+                color = primary.copy(alpha = 0.22f + 0.20f * p),
+                radius = ballRadius * 1.9f,
+                center = ballCenter,
+            )
+            drawCircle(
+                color = surface,
+                radius = ballRadius,
+                center = ballCenter,
+            )
+            drawCircle(
                 color = primary,
-                startAngle = -90f,
-                sweepAngle = 360f * frac,
-                useCenter = false,
-                style = Stroke(width = radius * 0.09f, cap = StrokeCap.Round),
-                topLeft = Offset(center.x - ring, center.y - ring),
-                size = androidx.compose.ui.geometry.Size(ring * 2, ring * 2),
+                radius = ballRadius * 0.72f,
+                center = ballCenter,
+            )
+            drawCircle(
+                color = Color.White.copy(alpha = 0.55f),
+                radius = ballRadius * 0.20f,
+                center = Offset(ballCenter.x - ballRadius * 0.30f, ballCenter.y - ballRadius * 0.30f),
             )
 
-            // 拍点指示：沿外圈排布，当前拍放大并高亮
-            val dots = ui.beats
-            for (i in 0 until dots) {
-                val ang = Math.toRadians((-90.0 + i * (360.0 / dots)))
-                val px = center.x + (cos(ang) * ring).toFloat()
-                val py = center.y + (sin(ang) * ring).toFloat()
-                val active = ui.running && i == currentBeat
-                val r = if (active) radius * 0.085f else radius * 0.045f
+            // 当前拍轻微发光（圆环内侧）
+            if (ui.running && p > 0.001f) {
                 drawCircle(
-                    color = when {
-                        active -> tertiary
-                        i == 0 -> primary.copy(alpha = 0.85f)
-                        else -> onSurface.copy(alpha = 0.35f)
-                    },
-                    radius = r,
-                    center = Offset(px, py),
+                    color = tertiary.copy(alpha = 0.12f * p),
+                    radius = ring * 0.68f,
+                    center = center,
                 )
-                if (active) {
-                    drawCircle(
-                        color = tertiary.copy(alpha = 0.35f),
-                        radius = r * 1.9f,
-                        center = Offset(px, py),
-                    )
-                }
             }
         }
 
-        // 中心：BPM 数字 + 拍号（不再放按钮）
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(if (large) 2.dp else 0.dp),
+            modifier = Modifier.graphicsLayer {
+                val s = 1f + pulse.value * (if (large) 0.035f else 0.03f)
+                scaleX = s
+                scaleY = s
+            },
+        ) {
+            Text(
+                text = "BPM",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             Text(
                 text = "${ui.bpm}",
-                style = MaterialTheme.typography.displayMedium,
+                fontSize = if (large) 76.sp else 58.sp,
+                lineHeight = if (large) 80.sp else 62.sp,
+                fontWeight = FontWeight.Bold,
                 color = onSurface,
             )
             Text(
-                text = "BPM · ${ui.signature}",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                text = tempoTerm(ui.bpm),
+                style = if (large) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = primary,
             )
             if (ui.subdivision > 1) {
                 Text(

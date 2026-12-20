@@ -16,6 +16,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.time.LocalDate
+import java.time.ZoneId
 
 /**
  * 控制器 + 落盘的单测：覆盖"重启恢复""不重复结算""坏数据不崩"这几个最容易出错的地方。
@@ -28,6 +30,7 @@ class PomodoroControllerTest {
 
     private val minute = 60_000L
     private var now = 1_772_000_000_000L
+    private var wall = 1_772_000_000_000L
 
     private fun store(file: File = File(tmp.root, "pomodoro.json")) = PomodoroStore(file)
 
@@ -35,11 +38,13 @@ class PomodoroControllerTest {
         store: PomodoroStore = store(),
         config: () -> PomodoroConfig = { PomodoroConfig() },
         onEnded: (PomodoroRecord, PomodoroPhase) -> Unit = { _, _ -> },
+        wallClock: () -> Long = { wall },
     ) = PomodoroController(
         store = store,
         scope = CoroutineScope(Dispatchers.Unconfined),
         configProvider = config,
         nowElapsedMs = { now },
+        wallClockMs = wallClock,
         onPhaseEnded = onEnded,
     )
 
@@ -255,5 +260,70 @@ class PomodoroControllerTest {
         c.finish()
         assertEquals(PomodoroPhase.SHORT_BREAK, c.snapshot.value.session.phase)
         assertEquals(PomodoroStatus.IDLE, c.snapshot.value.session.status)
+    }
+
+    private val zone = ZoneId.of("Asia/Shanghai")
+
+    private fun wallAt(day: Int, hour: Int, minuteOfHour: Int = 0): Long =
+        LocalDate.of(2026, 3, day).atTime(hour, minuteOfHour).atZone(zone).toInstant().toEpochMilli()
+
+    @Test
+    fun `跨过凌晨4点边界 自动归零轮次且不打断运行中的计时`() {
+        wall = wallAt(10, 3, 59)
+        now = 1_000_000L
+        val c = controller(wallClock = { wall })
+
+        // 完成一个专注 → completedInCycle = 1，进入短休息（待开始）
+        c.start()
+        now += 25 * minute
+        c.tick()
+        assertEquals(1, c.snapshot.value.cycle.completedInCycle)
+
+        // 让短休息处于运行中
+        c.start()
+        assertEquals(PomodoroStatus.RUNNING, c.snapshot.value.session.status)
+
+        // 跨过 04:00 边界后回前台校准
+        wall = wallAt(10, 4, 0)
+        now += 30_000L
+        c.restore()
+
+        // 轮次归零回到“第 1 轮”，但计时状态与阶段保持不变（没被打断）
+        assertEquals(0, c.snapshot.value.cycle.completedInCycle)
+        assertEquals(PomodoroStatus.RUNNING, c.snapshot.value.session.status)
+        assertEquals(PomodoroPhase.SHORT_BREAK, c.snapshot.value.session.phase)
+    }
+
+    @Test
+    fun `进程隔天重启且已跨过4点 初始化即归零轮次`() {
+        val file = File(tmp.root, "daily.json")
+        wall = wallAt(10, 5, 0)
+        now = 1_000_000L
+        val first = controller(store(file), wallClock = { wall })
+        first.start()
+        now += 25 * minute
+        first.tick()
+        assertEquals(1, first.snapshot.value.cycle.completedInCycle)
+
+        // 次日 05:00 冷启动读同一个文件
+        wall = wallAt(11, 5, 0)
+        val second = controller(store(file), wallClock = { wall })
+        assertEquals(0, second.snapshot.value.cycle.completedInCycle)
+    }
+
+    @Test
+    fun `手动重置轮次 归零并回到第1轮专注 记录不受影响`() {
+        val c = controller()
+        c.start()
+        now += 25 * minute
+        c.tick() // completedInCycle = 1，进入短休息待开始
+        assertEquals(1, c.snapshot.value.cycle.completedInCycle)
+        assertEquals(1, c.records.value.size)
+
+        c.resetCycle()
+        assertEquals(0, c.snapshot.value.cycle.completedInCycle)
+        assertEquals(PomodoroPhase.FOCUS, c.snapshot.value.session.phase)
+        // 今日已完成记录保持不变
+        assertEquals(1, c.records.value.size)
     }
 }

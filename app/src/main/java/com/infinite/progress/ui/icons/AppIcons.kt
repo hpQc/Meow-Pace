@@ -7,6 +7,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathBuilder
 import androidx.compose.ui.graphics.vector.PathData
+import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.unit.dp
 
 /**
@@ -42,6 +43,10 @@ object AppIcons {
     private fun PathBuilder.dot(x: Float, y: Float) {
         moveTo(x, y)
         lineTo(x + 0.1f, y)
+    }
+
+    private fun PathBuilder.square(x: Float, y: Float, side: Float) {
+        moveTo(x, y); lineTo(x + side, y); lineTo(x + side, y + side); lineTo(x, y + side); close()
     }
 
     val Home: ImageVector by lazy {
@@ -92,9 +97,79 @@ object AppIcons {
         }
     }
 
+    /** 底栏「更多」：四宫格「全部功能」，语义明确，不再用与其它图标混淆的四点。 */
     val More: ImageVector by lazy {
         lineIcon("More") {
-            dot(7f, 7f); dot(17f, 7f); dot(7f, 17f); dot(17f, 17f)
+            square(4f, 4f, 6.5f)
+            square(13.5f, 4f, 6.5f)
+            square(4f, 13.5f, 6.5f)
+            square(13.5f, 13.5f, 6.5f)
+        }
+    }
+
+    /** 每日抽签：签筒 + 签条（替代通用的星星图标，和「PEST/SWOT」等入口区分）。 */
+    val Omikuji: ImageVector by lazy {
+        lineIcon("Omikuji") {
+            // 签筒（上宽下窄的杯子）
+            moveTo(6.5f, 10f); lineTo(8f, 20f); lineTo(16f, 20f); lineTo(17.5f, 10f); close()
+            moveTo(5.5f, 10f); lineTo(18.5f, 10f)
+            // 三根签条
+            moveTo(12f, 10f); lineTo(12f, 3.5f)
+            moveTo(9.2f, 10f); lineTo(8.5f, 5.5f)
+            moveTo(14.8f, 10f); lineTo(15.5f, 5.5f)
+        }
+    }
+
+    /** 数据：数据库圆柱（区别于底栏「打卡待办」的 Checklist 清单图标）。 */
+    val Database: ImageVector by lazy {
+        lineIcon("Database") {
+            // 顶面椭圆
+            moveTo(5f, 6f)
+            arcTo(7f, 2.6f, 0f, isMoreThanHalf = true, isPositiveArc = true, x1 = 19f, y1 = 6f)
+            arcTo(7f, 2.6f, 0f, isMoreThanHalf = true, isPositiveArc = true, x1 = 5f, y1 = 6f)
+            // 两侧
+            moveTo(5f, 6f); lineTo(5f, 18f)
+            moveTo(19f, 6f); lineTo(19f, 18f)
+            // 底面弧
+            moveTo(5f, 18f)
+            arcTo(7f, 2.6f, 0f, isMoreThanHalf = false, isPositiveArc = false, x1 = 19f, y1 = 18f)
+            // 中间层线
+            moveTo(5f, 12f); lineTo(19f, 12f)
+        }
+    }
+
+    /** 番茄闹钟：秒表（区别于「记录打断」等复用的 Bolt 闪电）。 */
+    val Timer: ImageVector by lazy {
+        lineIcon("Timer") {
+            circle(12f, 13.5f, 7f)
+            moveTo(12f, 13.5f); lineTo(12f, 9.5f)
+            moveTo(12f, 13.5f); lineTo(15.5f, 15.5f)
+            moveTo(10f, 3.5f); lineTo(14f, 3.5f)
+            moveTo(12f, 3.5f); lineTo(12f, 6.5f)
+        }
+    }
+
+    /** 猫猫提醒：猫脸（区别于「每日抽签」的星星图标）。 */
+    val CatFace: ImageVector by lazy {
+        lineIcon("CatFace") {
+            circle(12f, 13.5f, 6.5f)
+            // 左右耳
+            moveTo(6f, 9.5f); lineTo(5.5f, 4f); lineTo(10f, 6.5f)
+            moveTo(18f, 9.5f); lineTo(18.5f, 4f); lineTo(14f, 6.5f)
+            // 眼睛
+            dot(9.5f, 13f); dot(14.5f, 13f)
+            // 鼻子 / 嘴
+            moveTo(11f, 16f); lineTo(13f, 16f)
+            moveTo(12f, 16f); lineTo(12f, 17.5f)
+        }
+    }
+
+    /** 拖动排序把手（设置页模块排序用，替代原来借用的 More 图标）。 */
+    val DragHandle: ImageVector by lazy {
+        lineIcon("DragHandle") {
+            dot(9f, 6f); dot(15f, 6f)
+            dot(9f, 12f); dot(15f, 12f)
+            dot(9f, 18f); dot(15f, 18f)
         }
     }
 
@@ -121,17 +196,26 @@ object AppIcons {
         }
     }
 
-    /** GitHub 仓库入口：极简 Octocat 猫头（双耳+双眼+嘴），辨识度够用。 */
+    /**
+     * GitHub 仓库入口：官方 Invertocat（Octocat 实心剪影）标准 24x24 路径。
+     * 只有 fill（stroke = null），`Icon(tint = ...)` 的 ColorFilter 可以正常随主题着色。
+     */
     val GitHub: ImageVector by lazy {
-        lineIcon("GitHub") {
-            circle(12f, 12f, 8.5f)
-            moveTo(5.6f, 6.2f); lineTo(8.6f, 8.2f)
-            moveTo(18.4f, 6.2f); lineTo(15.4f, 8.2f)
-            dot(9.2f, 11.4f); dot(14.8f, 11.4f)
-            moveTo(11.2f, 14.2f); lineTo(12.8f, 14.2f)
-            moveTo(12f, 14.2f); lineTo(12f, 15.8f)
-        }
+        ImageVector.Builder(
+            name = "GitHub",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).addPath(
+            pathData = PathParser().parsePathString(GITHUB_OCTOCAT_PATH).toNodes(),
+            fill = SolidColor(Color.Black),
+            stroke = null,
+        ).build()
     }
+
+    private const val GITHUB_OCTOCAT_PATH =
+        "M12 0.297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"
 
     val Info: ImageVector by lazy {
         lineIcon("Info") {
@@ -277,6 +361,14 @@ object AppIcons {
         lineIcon("Close") {
             moveTo(6f, 6f); lineTo(18f, 18f)
             moveTo(18f, 6f); lineTo(6f, 18f)
+        }
+    }
+
+    /** 搜索：放大镜（打卡页「按日期找任务」的收起式搜索入口）。 */
+    val Search: ImageVector by lazy {
+        lineIcon("Search") {
+            circle(10.5f, 10.5f, 6.5f)
+            moveTo(15.4f, 15.4f); lineTo(21f, 21f)
         }
     }
 

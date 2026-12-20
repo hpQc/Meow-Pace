@@ -11,6 +11,8 @@ import java.time.ZoneId
  *    跳过/主动结束的专注不算时长，暂停/打断在结算时已排除）
  *  - 休息、跳过、主动结束都不算完成番茄，也不计入专注分钟
  *  - 记录按**阶段开始日期**归属，跨午夜不会劈成两天
+ *  - 日期口径统一为当地 04:00 逻辑日（与 PomodoroTimer.cycleEpochDay 一致）：
+ *    「第 n/m 轮」「今日专注」「连续天数 streak」「本周/本月」都在 04:00 切换
  */
 object PomodoroStats {
 
@@ -23,8 +25,9 @@ object PomodoroStats {
         val completionRate: Float get() = if (attempts == 0) 0f else focusCount.toFloat() / attempts
     }
 
+    /** 逻辑日：当地 04:00 为一天起点（03:59 仍算前一天），与 [PomodoroTimer.cycleEpochDay] 对齐。 */
     fun dateOf(ms: Long, zone: ZoneId = ZoneId.systemDefault()): LocalDate =
-        Instant.ofEpochMilli(ms).atZone(zone).toLocalDate()
+        Instant.ofEpochMilli(ms).atZone(zone).minusHours(4).toLocalDate()
 
     fun focusRecords(records: List<PomodoroRecord>): List<PomodoroRecord> =
         records.filter { it.phase == PomodoroPhase.FOCUS }

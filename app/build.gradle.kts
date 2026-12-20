@@ -14,6 +14,13 @@ val keystoreProps = Properties().apply {
     if (keystorePropsFile.exists()) keystorePropsFile.inputStream().use { load(it) }
 }
 
+// 本机私有构建配置（local.properties 已在 .gitignore 中，不会提交到公开仓库）。
+val localPropsFile = rootProject.file("local.properties")
+val localProps = Properties().apply {
+    if (localPropsFile.exists()) localPropsFile.inputStream().use { load(it) }
+}
+val githubOAuthClientId = (localProps.getProperty("github.oauth.clientId") ?: "").trim()
+
 android {
     namespace = "com.infinite.progress"
     compileSdk = 35
@@ -23,14 +30,19 @@ android {
         applicationId = "top.qwqsky.index"
         minSdk = 26
         targetSdk = 35
-        versionCode = 17
-        versionName = "0.4.7"
+        versionCode = 18
+        versionName = "0.4.8"
 
         ndk {
             // 64-bit only per spec (总纲 §8).
             abiFilters += listOf("arm64-v8a")
         }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfigField(
+            "String",
+            "GITHUB_OAUTH_CLIENT_ID",
+            "\"${githubOAuthClientId.replace("\\", "\\\\").replace("\"", "\\\"")}\"",
+        )
     }
 
     signingConfigs {
@@ -101,7 +113,6 @@ dependencies {
 
     implementation(libs.androidx.navigation.compose)
     implementation(libs.androidx.core.splashscreen)
-    implementation(libs.androidx.webkit)
 
     implementation(libs.coil.compose)
     implementation(libs.coil.network.okhttp)

@@ -17,7 +17,7 @@ data class DateSpan(val from: String, val to: String)
 
 /** 把区间枚举换算成具体日期（周从周一开始）。 */
 fun StatsRange.span(custom: DateSpan? = null): DateSpan {
-    val today = LocalDate.now()
+    val today = DateUtils.logicalTodayDate()
     return when (this) {
         StatsRange.WEEK -> {
             val monday = today.with(DayOfWeek.MONDAY)

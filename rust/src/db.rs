@@ -5,7 +5,7 @@ use chrono::{Days, NaiveDate};
 use rusqlite::{params, params_from_iter, types::Value, Connection, OptionalExtension, Result};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub const CURRENT_SCHEMA: i32 = 16;
+pub const CURRENT_SCHEMA: i32 = 18;
 
 pub(crate) const SCHEMA_V1: &str = r#"
 CREATE TABLE IF NOT EXISTS task (
@@ -32,14 +32,21 @@ pub fn now_millis() -> i64 {
         .unwrap_or(0)
 }
 
+/// 统一的「今天」口径（当地 04:00 为界）：`local_date_from_millis` 是旧调用名，内部改为逻辑日，
+/// 保证打卡日期（complete/uncomplete）、统计概览等所有调用点都按 4:00 切日。
 pub fn local_date_from_millis(ms: i64) -> String {
+    logic_date_from_millis(ms)
+}
+
+/// 逻辑日（当地 04:00 为界）：与 Kotlin `PomodoroTimer.cycleEpochDay` / `DateUtils.logicalToday` 一致。
+/// 03:59 仍归属前一天，04:00 起进入新的一天。番茄钟按天聚合（pomodoro_daily）与 SOP 日志共用此口径。
+pub fn logic_date_from_millis(ms: i64) -> String {
     use chrono::{Local, TimeZone};
-    Local
+    let dt = Local
         .timestamp_millis_opt(ms)
         .single()
-        .unwrap_or_else(now_date)
-        .format("%Y-%m-%d")
-        .to_string()
+        .unwrap_or_else(now_date);
+    (dt - chrono::Duration::hours(4)).format("%Y-%m-%d").to_string()
 }
 
 fn now_date() -> chrono::DateTime<chrono::Local> {
@@ -284,6 +291,65 @@ pub fn migrate(conn: &Connection) -> Result<()> {
         )?;
         conn.execute_batch("PRAGMA user_version = 16;")?;
     }
+    if v < 17 {
+        // v17：主页框架面板（SOP / PEST·SWOT / 4P）从 DataStore JSON 迁入 SQLite。
+        //   framework_state：PEST·SWOT / 4P 等 JSON 状态（key-value）；
+        //   sop_item：SOP 模板与「每日完成模式」开关；
+        //   sop_log：每日 SOP 打卡记录，供日历图统计查询（按 date 建索引）。
+        conn.execute_batch(
+            "BEGIN;
+             CREATE TABLE IF NOT EXISTS framework_state (
+               key TEXT PRIMARY KEY,
+               value TEXT NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS sop_item (
+               id TEXT PRIMARY KEY,
+               title TEXT NOT NULL,
+               steps_json TEXT NOT NULL,
+               daily_mode INTEGER NOT NULL DEFAULT 0,
+               sort INTEGER NOT NULL DEFAULT 0,
+               created_at INTEGER NOT NULL DEFAULT 0
+             );
+             CREATE TABLE IF NOT EXISTS sop_log (
+               date TEXT NOT NULL,
+               sop_id TEXT NOT NULL,
+               done_steps_json TEXT NOT NULL,
+               completed INTEGER NOT NULL DEFAULT 0,
+               at INTEGER NOT NULL DEFAULT 0,
+               PRIMARY KEY (date, sop_id)
+             );
+             CREATE INDEX IF NOT EXISTS idx_sop_log_date ON sop_log(date);
+             COMMIT;",
+        )?;
+        conn.execute_batch("PRAGMA user_version = 17;")?;
+    }
+    if v < 18 {
+        // v18：每日任务旧「已完成」快照 → daily_task_tally 并入 + 结算去向调整（禁 DROP）。
+        //  1) 旧版每日任务每次打卡会往 task 里写一条「已完成」快照（daily=1, linked_prev_id 非空,
+        //     status=Completed）；把它们对应日期的 checkin 补齐（缺才补），作为逐任务统计的完成依据。
+        //  2) 删掉这些旧快照行及其 task_log，不再出现在「已完成任务」列表。
+        //  3) 以 checkin 为准重算所有原始每日任务的 daily_task_tally（expected/overdue），
+        //     把旧快照那几天并入新的逐任务统计。全程只用 INSERT/UPDATE/DELETE，不 DROP 表。
+        conn.execute_batch(
+            "BEGIN;
+             INSERT INTO checkin (id, task_id, date, at)
+             SELECT 'legacy-snap-' || s.id, s.linked_prev_id, s.plan_date,
+                    COALESCE(s.completed_at, s.created_at, 0)
+             FROM task s
+             WHERE s.daily = 1 AND s.linked_prev_id IS NOT NULL AND s.status = 1
+               AND NOT EXISTS (
+                 SELECT 1 FROM checkin c
+                 WHERE c.task_id = s.linked_prev_id AND c.date = s.plan_date
+               );
+             DELETE FROM task_log WHERE task_id IN (
+               SELECT id FROM task WHERE daily = 1 AND linked_prev_id IS NOT NULL AND status = 1
+             );
+             DELETE FROM task WHERE daily = 1 AND linked_prev_id IS NOT NULL AND status = 1;
+             COMMIT;",
+        )?;
+        recompute_all_daily_tallies(conn)?;
+        conn.execute_batch("PRAGMA user_version = 18;")?;
+    }
     Ok(())
 }
 
@@ -486,64 +552,93 @@ pub fn list_top5(conn: &Connection, date: &str) -> Result<Vec<Top5Event>> {
     Ok(out)
 }
 
-/// 整体保存某天的 TOP5（空标题即删除该槽位）。
+/// 整体保存某天的 TOP5（空标题即删除该槽位）。事务包裹，避免先删后插中途失败留下空表。
 pub fn save_top5(conn: &Connection, date: &str, items: &[Top5Event]) -> Result<()> {
-    conn.execute("DELETE FROM top5_event WHERE date = ?1", params![date])?;
-    for it in items {
-        let title = it.title.trim();
-        if title.is_empty() {
-            continue;
+    conn.execute_batch("BEGIN;")?;
+    let outcome = (move || -> Result<()> {
+        conn.execute("DELETE FROM top5_event WHERE date = ?1", params![date])?;
+        for it in items {
+            let title = it.title.trim();
+            if title.is_empty() {
+                continue;
+            }
+            conn.execute(
+                "INSERT OR REPLACE INTO top5_event (date, slot, title, task_id) VALUES (?1,?2,?3,?4)",
+                params![date, it.slot, title, it.task_id],
+            )?;
         }
-        conn.execute(
-            "INSERT OR REPLACE INTO top5_event (date, slot, title, task_id) VALUES (?1,?2,?3,?4)",
-            params![date, it.slot, title, it.task_id],
-        )?;
+        Ok(())
+    })();
+    match outcome {
+        Ok(()) => {
+            conn.execute_batch("COMMIT;")?;
+            Ok(())
+        }
+        Err(e) => {
+            let _ = conn.execute_batch("ROLLBACK;");
+            Err(e)
+        }
     }
-    Ok(())
 }
 
 /// 到期的 TOP5 自动变成普通任务（每天只会转一次，task_id 非空即已转换）。
+/// 事务包裹：任务插入与 top5_event 回填要么全成、要么全不成，避免部分写入中间态。
 pub fn convert_top5(conn: &Connection, today: &str) -> Result<i64> {
-    let mut stmt = conn.prepare(
-        "SELECT date, slot, title FROM top5_event
-         WHERE task_id IS NULL AND title <> '' AND date <= ?1 ORDER BY date, slot",
-    )?;
-    let rows = stmt
-        .query_map(params![today], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?))
-        })?
-        .collect::<Result<Vec<(String, i64, String)>>>()?;
-
-    let mut made = 0i64;
-    for (date, _slot, title) in rows {
-        let id = uuid::Uuid::new_v4().to_string();
-        let task = Task {
-            id: id.clone(),
-            title,
-            note: String::new(),
-            priority: Priority::High,
-            plan_date: date.clone(),
-            due_at: None,
-            created_at: now_millis(),
-            status: TaskStatus::Active,
-            completed_at: None,
-            archived_at: None,
-            abandoned_at: None,
-            tags: vec!["TOP5".into()],
-            linked_prev_id: None,
-            daily: false,
-            last_done_date: None,
-            plan_end_date: None,
-            sort: 0,
-        };
-        upsert_task(conn, &task)?;
-        conn.execute(
-            "UPDATE top5_event SET task_id = ?1 WHERE date = ?2 AND title = ?3",
-            params![id, date, task.title],
+    // 先把待转换行读干净（释放借用），再开事务写库。
+    let rows: Vec<(String, i64, String)> = {
+        let mut stmt = conn.prepare(
+            "SELECT date, slot, title FROM top5_event
+             WHERE task_id IS NULL AND title <> '' AND date <= ?1 ORDER BY date, slot",
         )?;
-        made += 1;
+        let mapped = stmt.query_map(params![today], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?))
+        })?;
+        mapped.collect::<Result<Vec<(String, i64, String)>>>()?
+    };
+
+    conn.execute_batch("BEGIN;")?;
+    let outcome = (move || -> Result<i64> {
+        let mut made = 0i64;
+        for (date, _slot, title) in &rows {
+            let id = uuid::Uuid::new_v4().to_string();
+            let task = Task {
+                id: id.clone(),
+                title: title.clone(),
+                note: String::new(),
+                priority: Priority::High,
+                plan_date: date.clone(),
+                due_at: None,
+                created_at: now_millis(),
+                status: TaskStatus::Active,
+                completed_at: None,
+                archived_at: None,
+                abandoned_at: None,
+                tags: vec!["TOP5".into()],
+                linked_prev_id: None,
+                daily: false,
+                last_done_date: None,
+                plan_end_date: None,
+                sort: 0,
+            };
+            upsert_task(conn, &task)?;
+            conn.execute(
+                "UPDATE top5_event SET task_id = ?1 WHERE date = ?2 AND title = ?3",
+                params![id, date, title],
+            )?;
+            made += 1;
+        }
+        Ok(made)
+    })();
+    match outcome {
+        Ok(made) => {
+            conn.execute_batch("COMMIT;")?;
+            Ok(made)
+        }
+        Err(e) => {
+            let _ = conn.execute_batch("ROLLBACK;");
+            Err(e)
+        }
     }
-    Ok(made)
 }
 
 fn row_to_exercise(row: &rusqlite::Row) -> Result<Exercise> {
@@ -750,8 +845,10 @@ pub fn settle_daily(conn: &Connection, today: &str) -> Result<()> {
         "INSERT OR IGNORE INTO daily_tally (id, expected, overdue, settled_through) VALUES (1,0,0,NULL)",
         [],
     )?;
-    let today_nd = NaiveDate::parse_from_str(today, "%Y-%m-%d")
-        .unwrap_or_else(|_| chrono::Local::now().date_naive());
+    let today_nd = NaiveDate::parse_from_str(today, "%Y-%m-%d").unwrap_or_else(|_| {
+        NaiveDate::parse_from_str(&logic_date_from_millis(now_millis()), "%Y-%m-%d")
+            .unwrap_or_else(|_| chrono::Local::now().date_naive())
+    });
     let end = match today_nd.pred_opt() {
         Some(d) => d,
         None => return Ok(()),
@@ -840,6 +937,185 @@ pub fn daily_tally(conn: &Connection) -> Result<Vec<DailyTaskTally>> {
         })?
         .collect::<Result<Vec<DailyTaskTally>>>()?;
     Ok(out)
+}
+
+/// 逐任务每日统计的结算窗口下界：取「任务创建日」与「结算期末-90 天」的较大者
+/// （与 settle_daily 最多回补 90 天的口径一致）。
+fn daily_window_start(created_date: &str, end: NaiveDate) -> Option<NaiveDate> {
+    let created = NaiveDate::parse_from_str(created_date, "%Y-%m-%d").ok()?;
+    let floor = end.checked_sub_days(Days::new(90)).unwrap_or(created);
+    Some(if created < floor { floor } else { created })
+}
+
+/// 按 checkin 的真实打卡记录重算某个每日任务的 daily_task_tally。
+/// 用于「每日任务补签/修正」（5c）与 v18 旧快照并入后的对账；幂等、可反复调用。
+pub fn recompute_daily_task_tally(conn: &Connection, task_id: &str) -> Result<()> {
+    let settled: Option<String> = conn
+        .query_row("SELECT settled_through FROM daily_tally WHERE id=1", [], |r| r.get(0))
+        .optional()?
+        .flatten();
+    let Some(end_s) = settled else { return Ok(()) };
+    let Ok(end) = NaiveDate::parse_from_str(&end_s, "%Y-%m-%d") else { return Ok(()) };
+    let created: Option<String> = conn
+        .query_row(
+            "SELECT date(created_at/1000,'unixepoch','localtime') FROM task WHERE id = ?1",
+            params![task_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(created_s) = created else { return Ok(()) };
+    let Some(start) = daily_window_start(&created_s, end) else { return Ok(()) };
+    let expected = if start > end { 0 } else { (end - start).num_days() + 1 };
+    let start_s = start.format("%Y-%m-%d").to_string();
+    let done: i64 = conn.query_row(
+        "SELECT COUNT(DISTINCT date) FROM checkin WHERE task_id = ?1 AND date >= ?2 AND date <= ?3",
+        params![task_id, start_s, end_s],
+        |r| r.get(0),
+    )?;
+    let overdue = (expected - done).max(0);
+    conn.execute(
+        "INSERT INTO daily_task_tally (task_id, expected, overdue) VALUES (?1, ?2, ?3)
+         ON CONFLICT(task_id) DO UPDATE SET expected = excluded.expected, overdue = excluded.overdue",
+        params![task_id, expected, overdue],
+    )?;
+    Ok(())
+}
+
+/// 按 checkin 口径重算全部原始每日任务的 daily_task_tally（v18 迁移对账用）。
+pub fn recompute_all_daily_tallies(conn: &Connection) -> Result<()> {
+    let ids: Vec<String> = {
+        let mut stmt = conn.prepare(
+            "SELECT id FROM task WHERE daily=1 AND linked_prev_id IS NULL ORDER BY sort, created_at",
+        )?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+        rows.collect::<Result<Vec<String>>>()?
+    };
+    for id in ids {
+        recompute_daily_task_tally(conn, &id)?;
+    }
+    Ok(())
+}
+
+/// 数据页「每日任务 · 补签/编辑」数据：每个原始每日任务 × 已结算的每一天，是否已打卡。
+pub fn daily_task_edit_list(conn: &Connection, today: &str) -> Result<Vec<DailyTaskEditInfo>> {
+    // 先按 today 结算到昨天，保证刚过去的昨天也能补签
+    settle_daily(conn, today)?;
+    let settled: Option<String> = conn
+        .query_row("SELECT settled_through FROM daily_tally WHERE id=1", [], |r| r.get(0))
+        .optional()?
+        .flatten();
+    let tallies = daily_tally(conn)?;
+    let tally_map: std::collections::HashMap<String, &DailyTaskTally> =
+        tallies.iter().map(|t| (t.task_id.clone(), t)).collect();
+    let rows: Vec<(String, String, String)> = {
+        let mut stmt = conn.prepare(
+            "SELECT id, title, date(created_at/1000,'unixepoch','localtime') FROM task WHERE daily=1 AND linked_prev_id IS NULL ORDER BY sort, created_at",
+        )?;
+        let it = stmt.query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
+        })?;
+        it.collect::<Result<Vec<_>>>()?
+    };
+    let mut out = Vec::new();
+    for (id, title, created_date) in rows {
+        let mut start_date = created_date.clone();
+        let mut days: Vec<DailyTaskDay> = Vec::new();
+        if let Some(end_s) = settled.as_deref() {
+            if let Ok(end) = NaiveDate::parse_from_str(end_s, "%Y-%m-%d") {
+                if let Some(start) = daily_window_start(&created_date, end) {
+                    start_date = start.format("%Y-%m-%d").to_string();
+                    let done_dates: std::collections::HashSet<String> = {
+                        let mut stmt = conn.prepare(
+                            "SELECT date FROM checkin WHERE task_id = ?1 AND date >= ?2 AND date <= ?3",
+                        )?;
+                        let it = stmt.query_map(
+                            params![id, start_date, end_s],
+                            |r| r.get::<_, String>(0),
+                        )?;
+                        it.collect::<Result<std::collections::HashSet<_>>>()?
+                    };
+                    let mut d = start;
+                    while d <= end {
+                        let ds = d.format("%Y-%m-%d").to_string();
+                        days.push(DailyTaskDay { date: ds.clone(), done: done_dates.contains(&ds) });
+                        match d.succ_opt() {
+                            Some(nd) => d = nd,
+                            None => break,
+                        }
+                    }
+                }
+            }
+        }
+        let t = tally_map.get(&id);
+        out.push(DailyTaskEditInfo {
+            task_id: id.clone(),
+            title,
+            start_date,
+            settled_through: settled.clone().unwrap_or_default(),
+            expected: t.map(|x| x.expected).unwrap_or(0),
+            overdue: t.map(|x| x.overdue).unwrap_or(0),
+            completed: t.map(|x| x.completed).unwrap_or(0),
+            days,
+        });
+    }
+    Ok(out)
+}
+
+/// 数据页「每日任务 · 补签/编辑」：把某个每日任务某一天改成已打卡/未打卡，并重算其 daily_task_tally。
+/// 只允许调整「已结算窗口」内的日期（创建日 .. settled_through），返回是否落库成功。
+pub fn set_daily_day_done(conn: &Connection, task_id: &str, date: &str, done: bool) -> Result<bool> {
+    let task: Option<(i64, Option<String>)> = conn
+        .query_row(
+            "SELECT daily, linked_prev_id FROM task WHERE id = ?1",
+            params![task_id],
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?)),
+        )
+        .optional()?;
+    match &task {
+        Some((d, lp)) if *d != 0 && lp.is_none() => {}
+        _ => return Ok(false),
+    }
+    let settled: Option<String> = conn
+        .query_row("SELECT settled_through FROM daily_tally WHERE id=1", [], |r| r.get(0))
+        .optional()?
+        .flatten();
+    let Some(end_s) = settled else { return Ok(false) };
+    let (Ok(end), Ok(day)) = (
+        NaiveDate::parse_from_str(&end_s, "%Y-%m-%d"),
+        NaiveDate::parse_from_str(date, "%Y-%m-%d"),
+    ) else {
+        return Ok(false);
+    };
+    let created_date: Option<String> = conn
+        .query_row(
+            "SELECT date(created_at/1000,'unixepoch','localtime') FROM task WHERE id = ?1",
+            params![task_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(created_date) = created_date else { return Ok(false) };
+    let Some(start) = daily_window_start(&created_date, end) else { return Ok(false) };
+    if day < start || day > end {
+        return Ok(false);
+    }
+    let exists: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM checkin WHERE task_id = ?1 AND date = ?2)",
+        params![task_id, date],
+        |r| r.get(0),
+    )?;
+    if done && !exists {
+        conn.execute(
+            "INSERT INTO checkin (id, task_id, date, at) VALUES (?1,?2,?3,?4)",
+            params![uuid::Uuid::new_v4().to_string(), task_id, date, now_millis()],
+        )?;
+    } else if !done && exists {
+        conn.execute(
+            "DELETE FROM checkin WHERE task_id = ?1 AND date = ?2",
+            params![task_id, date],
+        )?;
+    }
+    recompute_daily_task_tally(conn, task_id)?;
+    Ok(true)
 }
 
 fn insert_log(
@@ -1023,35 +1299,8 @@ pub fn complete_task(conn: &Connection, id: &str, at: i64) -> Result<()> {
             "UPDATE task SET last_done_date = ?1 WHERE id = ?2",
             params![date, id],
         )?;
-        // 每日任务：为「当天」留一条永久已完成快照，次日仍在「已完成」里看得到当天记录，
-        // 而不是直接消失。用 linked_prev_id 指回原始每日任务，撤回时按 (linked_prev_id, 日期) 清掉。
-        let has_snapshot: bool = conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM task WHERE linked_prev_id = ?1 AND plan_date = ?2 AND status = ?3)",
-            params![id, date, TaskStatus::Completed.to_i32()],
-            |r| r.get(0),
-        )?;
-        if !has_snapshot {
-            let snap = Task {
-                id: uuid::Uuid::new_v4().to_string(),
-                title: task.title.clone(),
-                note: task.note.clone(),
-                priority: task.priority,
-                plan_date: date.clone(),
-                due_at: None,
-                created_at: at,
-                status: TaskStatus::Completed,
-                completed_at: Some(at),
-                archived_at: None,
-                abandoned_at: None,
-                tags: task.tags.clone(),
-                linked_prev_id: Some(id.to_string()),
-                daily: true,
-                last_done_date: Some(date.clone()),
-                plan_end_date: None,
-                sort: task.sort,
-            };
-            upsert_task(conn, &snap)?;
-        }
+        // v18 起：每日任务结算统一进入 daily_task_tally（逐任务统计，completed = expected - overdue），
+        // 不再往 task 表写「已完成任务」快照行。当天是否完成看 checkin 与 last_done_date。
     } else {
         conn.execute(
             "UPDATE task SET status = ?1, completed_at = ?2 WHERE id = ?3",
@@ -1193,16 +1442,144 @@ pub fn clear_all(conn: &Connection) -> Result<()> {
          DELETE FROM task;
          DELETE FROM practice;
          DELETE FROM workout_log;
+         DELETE FROM workout_rest;
+         DELETE FROM top5_event;
+         DELETE FROM omikuji_draw;
          DELETE FROM daily_task_tally;
          DELETE FROM daily_tally;
          DELETE FROM pomodoro_record;
          DELETE FROM pomodoro_state;
          DELETE FROM pomodoro_daily;
          DELETE FROM pomodoro_task_daily;
+         DELETE FROM framework_state;
+         DELETE FROM sop_item;
+         DELETE FROM sop_log;
+         -- 注意：exercise / exercise_plan 是内置动作模板，清空数据时保留，不在此删除。
          INSERT OR IGNORE INTO pomodoro_state (id, state) VALUES (1, '{}');
          COMMIT;",
     )?;
     Ok(())
+}
+
+// ---- 主页框架面板（schema v17）：framework_state / sop_item / sop_log ----
+
+/// 读取某个框架状态键（如 PEST·SWOT / 4P 的 JSON）；不存在返回 None。
+pub fn framework_state_get(conn: &Connection, key: &str) -> Result<Option<String>> {
+    conn.query_row(
+        "SELECT value FROM framework_state WHERE key = ?1",
+        params![key],
+        |r| r.get::<_, String>(0),
+    )
+    .optional()
+}
+
+/// 整体写入某个框架状态键（JSON 文本）。
+pub fn framework_state_set(conn: &Connection, key: &str, value: &str) -> Result<()> {
+    conn.execute(
+        "INSERT INTO framework_state (key, value) VALUES (?1, ?2)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        params![key, value],
+    )?;
+    Ok(())
+}
+
+/// 新表是否为空：用于 DataStore → SQLite 的一次性自动迁移判断。
+pub fn framework_is_empty(conn: &Connection) -> Result<bool> {
+    let n: i64 = conn.query_row(
+        "SELECT (SELECT COUNT(*) FROM framework_state) + (SELECT COUNT(*) FROM sop_item)",
+        [],
+        |r| r.get(0),
+    )?;
+    Ok(n == 0)
+}
+
+pub fn list_sop_items(conn: &Connection) -> Result<Vec<SopItem>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, title, steps_json, daily_mode, sort, created_at
+         FROM sop_item ORDER BY sort, created_at, id",
+    )?;
+    let out = stmt
+        .query_map([], |r| {
+            Ok(SopItem {
+                id: r.get(0)?,
+                title: r.get(1)?,
+                steps_json: r.get(2)?,
+                daily_mode: r.get::<_, i64>(3)? != 0,
+                sort: r.get(4)?,
+                created_at: r.get(5)?,
+            })
+        })?
+        .collect::<Result<Vec<SopItem>>>()?;
+    Ok(out)
+}
+
+pub fn upsert_sop_item(conn: &Connection, item: &SopItem) -> Result<()> {
+    conn.execute(
+        "INSERT INTO sop_item (id, title, steps_json, daily_mode, sort, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT(id) DO UPDATE SET
+           title = excluded.title,
+           steps_json = excluded.steps_json,
+           daily_mode = excluded.daily_mode,
+           sort = excluded.sort,
+           created_at = excluded.created_at",
+        params![
+            item.id,
+            item.title,
+            item.steps_json,
+            if item.daily_mode { 1 } else { 0 },
+            item.sort,
+            item.created_at
+        ],
+    )?;
+    Ok(())
+}
+
+/// 删除 SOP 模板，同时清掉它的历史打卡记录（避免日历图残留孤儿统计）。
+pub fn delete_sop_item(conn: &Connection, id: &str) -> Result<()> {
+    conn.execute("DELETE FROM sop_log WHERE sop_id = ?1", params![id])?;
+    conn.execute("DELETE FROM sop_item WHERE id = ?1", params![id])?;
+    Ok(())
+}
+
+/// 保存某天某条 SOP 的勾选进度（同一天同一 SOP 覆盖）。
+pub fn save_sop_log(conn: &Connection, log: &SopLog) -> Result<()> {
+    conn.execute(
+        "INSERT INTO sop_log (date, sop_id, done_steps_json, completed, at)
+         VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT(date, sop_id) DO UPDATE SET
+           done_steps_json = excluded.done_steps_json,
+           completed = excluded.completed,
+           at = excluded.at",
+        params![
+            log.date,
+            log.sop_id,
+            log.done_steps_json,
+            if log.completed { 1 } else { 0 },
+            log.at
+        ],
+    )?;
+    Ok(())
+}
+
+/// 读取 [from, to]（YYYY-MM-DD，含两端）区间内的 SOP 打卡记录，供日历图按月统计。
+pub fn list_sop_logs(conn: &Connection, from: &str, to: &str) -> Result<Vec<SopLog>> {
+    let mut stmt = conn.prepare(
+        "SELECT date, sop_id, done_steps_json, completed, at
+         FROM sop_log WHERE date BETWEEN ?1 AND ?2 ORDER BY date, sop_id",
+    )?;
+    let out = stmt
+        .query_map(params![from, to], |r| {
+            Ok(SopLog {
+                date: r.get(0)?,
+                sop_id: r.get(1)?,
+                done_steps_json: r.get(2)?,
+                completed: r.get::<_, i64>(3)? != 0,
+                at: r.get(4)?,
+            })
+        })?
+        .collect::<Result<Vec<SopLog>>>()?;
+    Ok(out)
 }
 
 // ---- 番茄钟（schema v15，JSON 文本按条落 SQLite） ----
@@ -1257,7 +1634,8 @@ fn pomodoro_update_agg(conn: &Connection, v: &serde_json::Value) -> Result<()> {
         return Ok(());
     }
     let started = v.get("startedAt").and_then(|x| x.as_i64()).unwrap_or(0);
-    let date = local_date_from_millis(started);
+    // 按当地 04:00 逻辑日归属，与 Kotlin PomodoroStats.dateOf / PomodoroTimer.cycleEpochDay 一致。
+    let date = logic_date_from_millis(started);
     let result = v.get("result").and_then(|x| x.as_str()).unwrap_or("");
     let effective = v.get("effectiveMs").and_then(|x| x.as_i64()).unwrap_or(0);
     let ints = v

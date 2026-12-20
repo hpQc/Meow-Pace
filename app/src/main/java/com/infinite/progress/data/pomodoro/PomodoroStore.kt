@@ -1,5 +1,6 @@
 package com.infinite.progress.data.pomodoro
 
+import android.util.Log
 import com.infinite.progress.data.AppJson
 import com.infinite.progress.data.DebugConfig
 import com.infinite.progress.rust.NativeBridge
@@ -69,7 +70,10 @@ class PomodoroStore(private val file: File) {
             return runCatching {
                 file.writeText(AppJson.encodeToString(PomodoroState.serializer(), state))
                 true
-            }.getOrDefault(false)
+            }.getOrElse { e ->
+                logError("write pomodoro file failed", e)
+                false
+            }
         }
         return runCatching {
             // records 单独按条存在表里，这里只存整体状态，避免每次整体重写记录
@@ -77,24 +81,56 @@ class PomodoroStore(private val file: File) {
                 AppJson.encodeToString(PomodoroState.serializer(), state.copy(records = emptyList())),
             )
             true
-        }.getOrDefault(false)
+        }.getOrElse { e ->
+            logError("pomodoro_save_state failed", e)
+            false
+        }
     }
 
-    /** 追加一条记录：id 已存在则原样返回（幂等）；超过上限按时间淘汰最旧的。 */
-    fun appendRecord(state: PomodoroState, record: PomodoroRecord): PomodoroState {
+    /**
+     * 纯内存合并：id 已存在则原样返回（幂等，返回同一个引用便于调用方判断是否新增）；
+     * 新增则按 startedAt 排序、超过上限淘汰最旧的。**不碰磁盘**，便于在同步段内先合并、再异步落盘。
+     */
+    fun mergeRecord(state: PomodoroState, record: PomodoroRecord): PomodoroState {
         if (state.records.any { it.id == record.id }) return state
         val stored = record.toStored()
-        if (NativeBridge.available) {
-            runCatching {
-                NativeBridge.pomodoroAppendRecord(
-                    AppJson.encodeToString(StoredRecord.serializer(), stored),
-                    maxRecords.toLong(),
-                )
-            }
-        }
         val merged = (state.records + stored)
             .sortedBy { it.startedAt }
             .takeLast(maxRecords)
         return state.copy(records = merged)
+    }
+
+    /** 把一条记录落 SQLite（可在后台线程调用）。失败打 Log.e 并返回 false，由上层决定是否提示。 */
+    fun persistRecord(record: PomodoroRecord): Boolean {
+        if (!NativeBridge.available) return true
+        return runCatching {
+            NativeBridge.pomodoroAppendRecord(
+                AppJson.encodeToString(StoredRecord.serializer(), record.toStored()),
+                maxRecords.toLong(),
+            )
+            true
+        }.getOrElse { e ->
+            logError("pomodoro_append_record failed", e)
+            false
+        }
+    }
+
+    /** 兼容旧调用方：合并内存 + 立即落盘（同步）。控制器改为 [mergeRecord]/[persistRecord] 组合 + 异步落盘。 */
+    fun appendRecord(state: PomodoroState, record: PomodoroRecord): PomodoroState {
+        if (state.records.any { it.id == record.id }) return state
+        persistRecord(record)
+        return mergeRecord(state, record)
+    }
+
+    /**
+     * 安全打日志：单元测试（JVM）里 `android.util.Log` 是未实现桩，直接调用会抛
+     * "not mocked" 并污染落盘失败流程，因此这里吞掉日志本身的异常，绝不让打日志反过来破坏业务。
+     */
+    private fun logError(message: String, e: Throwable) {
+        runCatching { Log.e(TAG, message, e) }
+    }
+
+    companion object {
+        private const val TAG = "PomodoroStore"
     }
 }

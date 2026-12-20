@@ -1,6 +1,7 @@
 package com.infinite.progress.ui.component
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
@@ -38,7 +39,11 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.infinite.progress.data.HeatmapSkin
 import com.infinite.progress.data.model.DayActivity
+import com.infinite.progress.di.ServiceLocator
+import com.infinite.progress.util.DateUtils
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
@@ -103,7 +108,7 @@ fun HeatmapGrid(
     val gapPx = with(density) { GAP.toPx() }
     val step = cellPx + gapPx
     val scroll = rememberScrollState()
-    val today = LocalDate.now()
+    val today = DateUtils.logicalTodayDate()
     val todayCell = remember(year) { indexOfDate(firstMonday, today) }
     val labelHeightPx = with(density) { LABEL_H.toPx() }
     val textMeasurer = rememberTextMeasurer()
@@ -217,16 +222,30 @@ fun HeatmapSection(
     todayPrefix: String = "已完成",
     todayUnit: String = "项",
 ) {
+    val settings by ServiceLocator.settingsRepository.settings
+        .collectAsStateWithLifecycle(initialValue = null)
+    val skin = settings?.heatmapSkin ?: HeatmapSkin.DEFAULT
+
+    if (skin == HeatmapSkin.KOKKORO_STAMP) {
+        KokkoroMonthHeatmap(
+            year = year,
+            days = days,
+            todayPrefix = todayPrefix,
+            todayUnit = todayUnit,
+        )
+        return
+    }
+
     val data = remember(days) { days.associateBy { it.date } }
     val levels = heatmapColors()
     var tip by remember { mutableStateOf<DayActivity?>(null) }
-    val todayKey = LocalDate.now().toString()
+    val todayKey = DateUtils.logicalToday()
     val todayCount = data[todayKey]?.count ?: 0
 
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
-                text = "今天 ${LocalDate.now().format(DateTimeFormatter.ofPattern("M月d日"))} · $todayPrefix $todayCount $todayUnit",
+                text = "今天 ${DateUtils.logicalTodayDate().format(DateTimeFormatter.ofPattern("M月d日"))} · $todayPrefix $todayCount $todayUnit",
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.weight(1f),

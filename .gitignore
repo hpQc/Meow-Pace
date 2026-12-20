@@ -32,3 +32,12 @@ secrets.*
 google-services.json
 
 docs/demo/
+
+# 本地临时构建目录与开发过程草稿（禁止入库）
+.gradle-user-home-tmp/
+.tmp-gradle/
+.tmp-rust/
+__probe.txt
+docs/dsh-plugin-pending/
+docs/dsh_task_049_batch.md
+docs/kokkoro_sheet_bg.b64

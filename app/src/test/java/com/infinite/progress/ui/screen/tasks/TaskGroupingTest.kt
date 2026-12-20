@@ -100,4 +100,30 @@ class TaskGroupingTest {
         assertTrue(groups.daily.isEmpty())
         assertEquals(listOf("tomorrowDaily"), groups.future.map { it.id })
     }
+
+    @Test
+    fun groupTasksByDate_groupsByPlanDate_descending() {
+        val groups = groupTasksByDate(
+            listOf(
+                task("a", "2026-12-01"),
+                task("b", "2026-12-03"),
+                task("c", "2026-12-01"),
+            ),
+        )
+        assertEquals(listOf("2026-12-03", "2026-12-01"), groups.map { it.date })
+        assertEquals(listOf("b"), groups[0].tasks.map { it.id })
+        assertEquals(listOf("a", "c"), groups[1].tasks.map { it.id })
+    }
+
+    @Test
+    fun dateQuickRanges_covers_today_yesterday_week_month_year_lastYear() {
+        val quick = dateQuickRanges("2026-12-20")
+        assertEquals(listOf("今天", "昨天", "近 7 天", "本月", "今年", "去年"), quick.map { it.first })
+        assertEquals(Triple("今天", "2026-12-20", "2026-12-20"), quick[0])
+        assertEquals(Triple("昨天", "2026-12-19", "2026-12-19"), quick[1])
+        assertEquals(Triple("近 7 天", "2026-12-14", "2026-12-20"), quick[2])
+        assertEquals(Triple("本月", "2026-12-01", "2026-12-31"), quick[3])
+        assertEquals(Triple("今年", "2026-01-01", "2026-12-31"), quick[4])
+        assertEquals(Triple("去年", "2025-01-01", "2025-12-31"), quick[5])
+    }
 }

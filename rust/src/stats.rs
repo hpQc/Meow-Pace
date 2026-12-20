@@ -21,8 +21,8 @@ pub fn stats_overview(conn: &Connection, now_millis: i64) -> Result<StatsOvervie
         |r| r.get(0),
     )?;
     let total_tasks: i64 = conn.query_row("SELECT COUNT(*) FROM task", [], |r| r.get(0))?;
-    // 「已完成总数」：每日任务现在每次打卡都会落一条带 completed_at 的已完成快照，
-    // 所以统一按 completed_at 计数即可，不再额外把 last_done_date 计入（否则会与快照重复）。
+    // 「已完成总数」：v18 起每日任务打卡不再落「已完成」快照 task 行（只进 daily_task_tally），
+    // 所以统一按 completed_at 计数即可，不再额外把 last_done_date 计入。
     let completed_tasks: i64 = conn.query_row(
         "SELECT COUNT(*) FROM task WHERE completed_at IS NOT NULL",
         [],
@@ -78,8 +78,10 @@ fn compute_streak(conn: &Connection, today: &str) -> Result<i64> {
     if dates.is_empty() {
         return Ok(0);
     }
-    let today_nd = NaiveDate::parse_from_str(today, "%Y-%m-%d")
-        .unwrap_or_else(|_| chrono::Local::now().date_naive());
+    let today_nd = NaiveDate::parse_from_str(today, "%Y-%m-%d").unwrap_or_else(|_| {
+        NaiveDate::parse_from_str(&crate::db::logic_date_from_millis(crate::db::now_millis()), "%Y-%m-%d")
+            .unwrap_or_else(|_| chrono::Local::now().date_naive())
+    });
     // 今天活跃从今天算，否则从昨天算——避免"今天还没打卡"就断 streak。
     let mut cur = if dates.contains(today) {
         today_nd
@@ -123,7 +125,7 @@ pub fn range_stats(conn: &Connection, from: &str, to: &str) -> Result<RangeStats
     )?;
     let tasks_completed: i64 = conn.query_row(
         "SELECT COUNT(*) FROM task WHERE completed_at IS NOT NULL
-           AND date(completed_at / 1000, 'unixepoch', 'localtime') BETWEEN ?1 AND ?2",
+           AND date((completed_at / 1000) - 14400, 'unixepoch', 'localtime') BETWEEN ?1 AND ?2",
         params![from, to],
         |r| r.get(0),
     )?;

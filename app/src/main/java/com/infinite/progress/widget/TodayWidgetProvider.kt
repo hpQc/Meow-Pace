@@ -17,6 +17,11 @@ import com.infinite.progress.data.model.Task
 import com.infinite.progress.data.model.TaskQuery
 import com.infinite.progress.data.model.TaskStatus
 import com.infinite.progress.rust.NativeBridge
+import com.infinite.progress.util.DateUtils
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 /**
  * 桌面/负一屏小组件：今日进度 + 下一件事。
@@ -27,7 +32,20 @@ import com.infinite.progress.rust.NativeBridge
 class TodayWidgetProvider : AppWidgetProvider() {
 
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
-        ids.forEach { id -> render(context, manager, id) }
+        // goAsync：把一次广播的存活期延长到后台渲染完成，避免 render 里的原生库/DB 查询
+        // 卡在广播接收器主线程上。Widget 进程冷启动时 ServiceLocator 可能尚未 init，
+        // 因此用轻量独立的 Dispatchers.IO 协程，而不是复用 appScope。
+        val appContext = context.applicationContext
+        val pendingResult = goAsync()
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            try {
+                // 与 refresh() 一致：render 内部已有 try/finally 兜底，这里再包一层 runCatching，
+                // 避免 updateAppWidget 等极端异常从协程逃逸成未捕获异常导致进程崩溃。
+                runCatching { ids.forEach { id -> render(appContext, manager, id) } }
+            } finally {
+                pendingResult.finish()
+            }
+        }
     }
 
     // 小组件被拉大/缩小：按新尺寸重新渲染，把更多任务填进空位
@@ -37,7 +55,15 @@ class TodayWidgetProvider : AppWidgetProvider() {
         id: Int,
         newOptions: android.os.Bundle,
     ) {
-        render(context, manager, id)
+        val appContext = context.applicationContext
+        val pendingResult = goAsync()
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            try {
+                runCatching { render(appContext, manager, id) }
+            } finally {
+                pendingResult.finish()
+            }
+        }
     }
 
     companion object {
@@ -88,7 +114,7 @@ class TodayWidgetProvider : AppWidgetProvider() {
                 // 若只按 status=ACTIVE + planDate=今天 查询，会把今天已完成的每日任务也列出来 → 小组件显示错误。
                 // 这里改为取全部活跃任务后按"今天是否应做且未做"过滤；同时不依赖 plan_date 已被推进，
                 // 所以次日即使 App 没打开（滚动尚未跑）也能正确显示今天该做的每日任务。
-                val today = java.time.LocalDate.now().toString()
+                val today = DateUtils.logicalToday()
                 val pendingTitles = runCatching {
                     val q = TaskQuery(statuses = listOf(TaskStatus.ACTIVE), limit = 200)
                     val page = AppJson.decodeFromString(

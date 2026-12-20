@@ -7,12 +7,15 @@ import androidx.lifecycle.viewModelScope
 import com.infinite.progress.data.GiscusConfig
 import com.infinite.progress.data.HomeModule
 import com.infinite.progress.data.CompleteEffect
+import com.infinite.progress.data.CompleteSound
+import com.infinite.progress.data.HeatmapSkin
 import com.infinite.progress.data.NightMode
 import com.infinite.progress.data.Settings
+import com.infinite.progress.data.ThemeColorPreset
 import com.infinite.progress.data.ThemeMode
 import com.infinite.progress.di.ServiceLocator
-import com.infinite.progress.util.CatUsage
 import com.infinite.progress.util.CatWatchService
+import com.infinite.progress.util.DateUtils
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -32,6 +35,14 @@ class SettingsViewModel : ViewModel() {
     val giscus: StateFlow<GiscusConfig?> =
         giscusRepo.config.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
+    /** 留言板槽位开关：false = 槽位 1 内置默认 hpQc/discuss；true = 槽位 2 自定义。 */
+    val giscusUseCustom: StateFlow<Boolean> =
+        giscusRepo.useCustom.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    /** 第 2 个留言板槽位（自定义）的完整配置。 */
+    val giscusCustomConfig: StateFlow<GiscusConfig> =
+        giscusRepo.customConfig.stateIn(viewModelScope, SharingStarted.Eagerly, EMPTY_CUSTOM_GISCUS)
+
     private val _message = MutableStateFlow<String?>(null)
     val message: StateFlow<String?> = _message.asStateFlow()
 
@@ -39,6 +50,7 @@ class SettingsViewModel : ViewModel() {
 
     fun setThemeMode(v: ThemeMode) = viewModelScope.launch { settingsRepo.setThemeMode(v) }
     fun setNightMode(v: NightMode) = viewModelScope.launch { settingsRepo.setNightMode(v) }
+    fun setThemeColorPreset(v: ThemeColorPreset) = viewModelScope.launch { settingsRepo.setThemeColorPreset(v) }
     fun setMonet(v: Boolean) = viewModelScope.launch { settingsRepo.setMonet(v) }
     fun setMotion(v: Boolean) = viewModelScope.launch { settingsRepo.setMotion(v) }
     fun setPredictiveBack(v: Boolean) = viewModelScope.launch { settingsRepo.setPredictiveBack(v) }
@@ -68,25 +80,25 @@ class SettingsViewModel : ViewModel() {
     fun setTaskWaterfall(v: Boolean) = viewModelScope.launch { settingsRepo.setTaskWaterfall(v) }
     fun setShakeToDraw(v: Boolean) = viewModelScope.launch { settingsRepo.setShakeToDraw(v) }
 
-    /** 保存猫猫提醒设置；满足条件时启/停后台守护服务。 */
+    /** 保存猫猫提醒设置；满足条件时启/停后台守护服务（判定统一走 CatWatchService.sync）。 */
     fun saveCat(enabled: Boolean, limitMinutes: Int, packages: List<String>, labels: List<String>) =
         viewModelScope.launch {
             settingsRepo.saveCat(enabled, limitMinutes, packages, labels)
             val ctx = ServiceLocator.appContext
-            if (enabled && CatUsage.hasUsageAccess(ctx) && CatUsage.canDrawOverlay(ctx) && packages.isNotEmpty()) {
-                CatWatchService.start(ctx)
-            } else {
-                CatWatchService.stop(ctx)
-            }
+            val s = runCatching { settingsRepo.snapshot() }.getOrNull() ?: return@launch
+            CatWatchService.sync(ctx, s)
         }
     fun setCompleteEffect(v: CompleteEffect) = viewModelScope.launch { settingsRepo.setCompleteEffect(v) }
     fun setCompleteSound(v: Boolean) = viewModelScope.launch { settingsRepo.setCompleteSound(v) }
+    fun setCompleteSoundMode(v: CompleteSound) = viewModelScope.launch { settingsRepo.setCompleteSoundMode(v) }
+    fun setHeatmapSkin(v: HeatmapSkin) = viewModelScope.launch { settingsRepo.setHeatmapSkin(v) }
+    fun setGithubOAuthClientId(v: String?) = viewModelScope.launch { settingsRepo.setGithubOAuthClientId(v) }
     fun setFireworks(v: Boolean) = viewModelScope.launch { settingsRepo.setFireworks(v) }
     fun setFireworksSound(v: Boolean) = viewModelScope.launch { settingsRepo.setFireworksSound(v) }
 
     /** debug 用：在「模拟新版本 9.9.9」和「清除模拟」之间切换，用来验证首页 NEW 与关于页自动显示。 */
     fun simulateNewVersion() = viewModelScope.launch {
-        val today = java.time.LocalDate.now().toString()
+        val today = DateUtils.logicalToday()
         val s = runCatching { settingsRepo.snapshot() }.getOrNull()
         val active = s?.updateCheckDate == today && s?.newVersionAvailable == "9.9.9"
         if (active) {
@@ -96,6 +108,12 @@ class SettingsViewModel : ViewModel() {
             settingsRepo.saveUpdateCheck(today, 1, "9.9.9", resolved = true)
             _message.value = "已模拟新版本 v9.9.9：首页应出现 NEW，关于页应自动显示该版本"
         }
+    }
+
+    /** 关闭调试模式时顺手清掉「模拟新版本 9.9.9」的假状态（静默，不弹提示）。 */
+    fun clearSimulatedNewVersion() = viewModelScope.launch {
+        val today = DateUtils.logicalToday()
+        settingsRepo.saveUpdateCheck(today, 1, null, resolved = true)
     }
 
     fun export(uri: Uri) = viewModelScope.launch {
@@ -111,13 +129,21 @@ class SettingsViewModel : ViewModel() {
             onSuccess = { "导入成功，数据已刷新" },
             onFailure = { "导入失败：${it.message}" },
         )
-        if (result.isSuccess) taskRepo.refresh()
+        if (result.isSuccess) {
+            taskRepo.refresh()
+            // 导入替换了 app.db：复位番茄钟内存态（会话/轮次/记录），并串行等待在途落盘。
+            ServiceLocator.pomodoroController.reloadFromStore()
+        }
     }
 
     fun clearAll() = viewModelScope.launch {
         val result = exportMgr.clearAll()
         _message.value = result.fold(onSuccess = { "已清空业务数据" }, onFailure = { "清空失败：${it.message}" })
-        if (result.isSuccess) taskRepo.refresh()
+        if (result.isSuccess) {
+            taskRepo.refresh()
+            // 清空同样替换了番茄钟相关表：复位内存态，避免 UI 仍显示已被清掉的记录。
+            ServiceLocator.pomodoroController.reloadFromStore()
+        }
     }
 
     fun clearImageCache(onDone: () -> Unit) {
@@ -129,7 +155,39 @@ class SettingsViewModel : ViewModel() {
 
     fun saveGiscus(cfg: GiscusConfig) = viewModelScope.launch { giscusRepo.save(cfg) }
 
+    /** 与留言板页顶栏切换按钮双向同步：切换当前生效的留言板槽位。 */
+    fun setGiscusUseCustom(useCustom: Boolean) = viewModelScope.launch {
+        giscusRepo.setUseCustom(useCustom)
+    }
+
+    /** 保存第 2 个留言板槽位（自定义槽位），不影响槽位 1 内置默认。 */
+    fun saveGiscusCustom(cfg: GiscusConfig) = viewModelScope.launch {
+        giscusRepo.saveCustom(cfg)
+    }
+
+    fun showMessage(msg: String) {
+        _message.value = msg
+    }
+
+    /** 局域网接收导入成功后：和普通导入一样刷新任务 / 番茄钟内存态。 */
+    fun afterLanImport() = viewModelScope.launch {
+        taskRepo.refresh()
+        ServiceLocator.pomodoroController.reloadFromStore()
+    }
+
     fun consumeMessage() {
         _message.value = null
+    }
+
+    private companion object {
+        val EMPTY_CUSTOM_GISCUS = GiscusConfig(
+            repo = "",
+            repoId = "",
+            category = "",
+            categoryId = "",
+            mapping = "pathname",
+            term = "",
+            lang = "zh-CN",
+        )
     }
 }

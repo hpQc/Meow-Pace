@@ -8,6 +8,8 @@ import com.infinite.progress.data.model.TaskQuery
 import com.infinite.progress.data.model.TaskStatus
 import com.infinite.progress.data.model.Top5Event
 import com.infinite.progress.di.ServiceLocator
+import com.infinite.progress.ui.screen.celebrateIfTodayAllDone
+import com.infinite.progress.ui.screen.createParsedTasks
 import com.infinite.progress.util.DateUtils
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -32,10 +34,14 @@ data class TasksUiState(
     val completed: List<Task> = emptyList(),
     val archived: List<Task> = emptyList(),
     val abandoned: List<Task> = emptyList(),
-    /** 日期区间筛选结果（null = 未启用筛选）。 */
+    /** 日期区间 / 关键字筛选结果（null = 未启用筛选）。 */
     val rangeResult: List<Task>? = null,
     val rangeFrom: String? = null,
     val rangeTo: String? = null,
+    /** 是否选中「全部」标签（不过滤日期范围）。 */
+    val rangeAll: Boolean = false,
+    /** 标题/备注关键字搜索词。 */
+    val searchKeyword: String = "",
     val selectedId: String? = null,
     val pendingDelete: Task? = null,
     /** 撤回「非今天」的任务前，先弹二次确认。 */
@@ -81,7 +87,18 @@ class TasksViewModel : ViewModel() {
                 val today = DateUtils.today()
                 _ui.update { state ->
                     val groups = groupActiveTasks(all, today)
-                    val manualOrder = compareBy<Task> { it.sort }.thenByDescending { it.createdAt }
+                    val completedOrder = compareByDescending<Task> { t ->
+                        if (t.daily && t.lastDoneDate != null) {
+                            t.lastDoneDate
+                        } else {
+                            t.completedAt?.let {
+                                java.time.Instant.ofEpochMilli(it)
+                                    .atZone(java.time.ZoneId.systemDefault())
+                                    .toLocalDate()
+                                    .toString()
+                            } ?: t.planDate
+                        }
+                    }.thenByDescending { it.completedAt ?: 0L }.thenByDescending { it.createdAt }
                     val titles = all
                         .filter { it.daily && it.linkedPrevId == null }
                         .associate { it.id to it.title }
@@ -91,12 +108,20 @@ class TasksViewModel : ViewModel() {
                         today = groups.today,
                         overdue = groups.overdue,
                         future = groups.future,
-                        // 每日任务每次打卡都会生成一条永久已完成快照，已完成直接取 COMPLETED 列表。
-                        completed = all.filter { it.status == TaskStatus.COMPLETED }.sortedWith(manualOrder),
+                        // 每日任务不再生成「已完成」快照行（v18 起结算只进 daily_task_tally）；
+                        // 今天已打卡的每日任务仍按 lastDoneDate 并入「已完成」展示。
+                        completed = (all.filter { it.status == TaskStatus.COMPLETED } + groups.dailyDone)
+                            .distinctBy { it.id }
+                            .sortedWith(completedOrder),
                         archived = all.filter { it.status == TaskStatus.ARCHIVED },
                         abandoned = all.filter { it.status == TaskStatus.ABANDONED },
                         dailyRows = state.dailyTally.mapNotNull { r ->
                             titles[r.taskId]?.let { t -> DailyRow(t, r.completed, r.overdue) }
+                        },
+                        rangeResult = if (state.rangeFrom != null || state.rangeAll || state.searchKeyword.isNotBlank()) {
+                            filterForSearch(all, state.rangeFrom, state.rangeTo, state.rangeAll, state.searchKeyword)
+                        } else {
+                            null
                         },
                     )
                 }
@@ -123,34 +148,12 @@ class TasksViewModel : ViewModel() {
 
     /** 语音/文本解析出来的批量建任务。 */
     fun createTasks(items: List<com.infinite.progress.util.ParsedTask>) = viewModelScope.launch {
-        val now = System.currentTimeMillis()
-        items.forEach { p ->
-            repo.create(
-                Task(
-                    id = java.util.UUID.randomUUID().toString(),
-                    title = p.title,
-                    planDate = p.planDate,
-                    priority = p.priority,
-                    createdAt = now,
-                ),
-            )
-        }
+        createParsedTasks(repo, items)
     }
     fun complete(id: String) = viewModelScope.launch {
         repo.complete(id)
         loadTally()
-        maybeCelebrate()
-    }
-
-    /** 今日任务全部完成且开了烟花时，触发一场烟花 + 音效。 */
-    private suspend fun maybeCelebrate() {
-        val s = runCatching { settingsRepo.snapshot() }.getOrNull() ?: return
-        if (!s.fireworks) return
-        val o = runCatching { repo.statsOverview() }.getOrNull() ?: return
-        if (o.todayCompleted > 0 && o.plannedToday == 0) {
-            if (s.fireworksSound) com.infinite.progress.ui.component.FxSound.firework()
-            com.infinite.progress.ui.component.CompletionFxBus.triggerFireworks()
-        }
+        celebrateIfTodayAllDone(repo, settingsRepo)
     }
     fun uncomplete(id: String) = viewModelScope.launch { repo.uncomplete(id); loadTally() }
 
@@ -216,26 +219,68 @@ class TasksViewModel : ViewModel() {
 
     fun cancelDelete() = _ui.update { it.copy(pendingDelete = null) }
 
-    /** 日期区间筛选：单日传 from == to；两个都传 null 表示清除筛选。 */
+    /** 日期区间筛选：单日传 from == to；两个都传 null 表示清除日期条件（保留关键字则继续按关键字查）。 */
     fun setRange(from: String?, to: String?) = viewModelScope.launch {
-        if (from == null || to == null) {
-            _ui.update {
-                it.copy(rangeResult = null, rangeFrom = null, rangeTo = null, selectedId = null)
-            }
-            return@launch
+        _ui.update { it.copy(rangeFrom = from, rangeTo = to, rangeAll = false) }
+        applySearch()
+    }
+
+    /** 选中「全部」标签：不过滤日期，展示全量（可与关键字叠加）。 */
+    fun setRangeAll() = viewModelScope.launch {
+        _ui.update { it.copy(rangeFrom = null, rangeTo = null, rangeAll = true) }
+        applySearch()
+    }
+
+    /** 关键字搜索：按标题/备注不区分大小写匹配，可独立搜全库或与日期标签叠加。 */
+    fun setSearchKeyword(kw: String) = viewModelScope.launch {
+        _ui.update { it.copy(searchKeyword = kw) }
+        applySearch()
+    }
+
+    private fun applySearch() {
+        val st = _ui.value
+        val active = st.rangeFrom != null || st.rangeAll || st.searchKeyword.isNotBlank()
+        if (!active) {
+            _ui.update { it.copy(rangeResult = null, selectedId = null) }
+            return
         }
-        _ui.update { it.copy(rangeFrom = from, rangeTo = to) }
-        val query = TaskQuery(
-            statuses = listOf(TaskStatus.ACTIVE, TaskStatus.COMPLETED, TaskStatus.ARCHIVED),
-            rangeFrom = from,
-            rangeTo = to,
-            limit = 500,
+        val tasks = filterForSearch(
+            all = repo.allTasks.value,
+            from = st.rangeFrom,
+            to = st.rangeTo,
+            rangeAll = st.rangeAll,
+            keyword = st.searchKeyword,
         )
-        val tasks = repo.observeTasks(query).first()
         _ui.update { it.copy(rangeResult = tasks) }
     }
 
+    private fun filterForSearch(
+        all: List<Task>,
+        from: String?,
+        to: String?,
+        rangeAll: Boolean,
+        keyword: String,
+    ): List<Task> {
+        val statuses = setOf(TaskStatus.ACTIVE, TaskStatus.COMPLETED, TaskStatus.ARCHIVED)
+        val kw = keyword.trim()
+        return all.asSequence()
+            .filter { it.status in statuses }
+            .filter { t ->
+                if (rangeAll || from == null || to == null) true
+                else t.planDate >= from && t.planDate <= to
+            }
+            .filter { t ->
+                kw.isEmpty() ||
+                    t.title.contains(kw, ignoreCase = true) ||
+                    t.note.contains(kw, ignoreCase = true) ||
+                    t.tags.any { tag -> tag.contains(kw, ignoreCase = true) }
+            }
+            .sortedWith(compareByDescending<Task> { it.planDate }.thenByDescending { it.createdAt })
+            .take(500)
+            .toList()
+    }
+
     fun clearRange() = _ui.update {
-        it.copy(rangeResult = null, rangeFrom = null, rangeTo = null)
+        it.copy(rangeResult = null, rangeFrom = null, rangeTo = null, rangeAll = false, searchKeyword = "")
     }
 }

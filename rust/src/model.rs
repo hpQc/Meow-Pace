@@ -240,6 +240,28 @@ pub struct DailyTaskTally {
     pub completed: i64,
 }
 
+/// 数据页「每日任务 · 补签/编辑」：某一天是否已打卡。
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct DailyTaskDay {
+    pub date: String,
+    pub done: bool,
+}
+
+/// 数据页「每日任务 · 补签/编辑」：单个每日任务的已结算日期列表 + 当前统计。
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct DailyTaskEditInfo {
+    pub task_id: String,
+    pub title: String,
+    pub start_date: String,
+    pub settled_through: String,
+    pub expected: i64,
+    pub overdue: i64,
+    pub completed: i64,
+    pub days: Vec<DailyTaskDay>,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct StatsOverview {
@@ -341,4 +363,36 @@ pub fn level_for_count(count: i64) -> i32 {
         5..=7 => 4,
         _ => 5,
     }
+}
+
+/// 主页 SOP 流程模板（schema v17）。steps_json 存步骤数组 JSON：
+/// 非每日模式带各步 done 状态；每日模式只存模板（done 恒为 false），勾选进度存 sop_log。
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct SopItem {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub steps_json: String,
+    #[serde(default)]
+    pub daily_mode: bool,
+    #[serde(default)]
+    pub sort: i64,
+    #[serde(default)]
+    pub created_at: i64,
+}
+
+/// SOP 某一逻辑日（当地 04:00 起算）的打卡记录（schema v17）。
+/// done_steps_json 存当天已勾选的步骤 id 数组 JSON。
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct SopLog {
+    pub date: String,
+    pub sop_id: String,
+    #[serde(default)]
+    pub done_steps_json: String,
+    #[serde(default)]
+    pub completed: bool,
+    #[serde(default)]
+    pub at: i64,
 }

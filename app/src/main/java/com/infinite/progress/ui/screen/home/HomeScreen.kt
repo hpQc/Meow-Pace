@@ -1,4 +1,7 @@
-@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@file:OptIn(
+    androidx.compose.material3.ExperimentalMaterial3Api::class,
+    androidx.compose.foundation.layout.ExperimentalLayoutApi::class,
+)
 
 package com.infinite.progress.ui.screen.home
 
@@ -23,6 +26,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -43,6 +47,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -58,14 +63,19 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -85,19 +95,20 @@ import com.infinite.progress.ui.component.EmptyHint
 import com.infinite.progress.ui.component.HeatmapSection
 import com.infinite.progress.ui.component.LocalCompleteFx
 import com.infinite.progress.ui.component.PriorityDot
-import com.infinite.progress.ui.component.QuickAddDialog
 import com.infinite.progress.ui.component.PullRefreshContainer
 import com.infinite.progress.ui.component.RangeChips
 import com.infinite.progress.ui.component.ScrollToTopEffect
-import com.infinite.progress.ui.component.TaskDetailDialog
 import com.infinite.progress.ui.component.SectionScaffold
+import com.infinite.progress.ui.component.TaskActionOverlayBus
 import com.infinite.progress.ui.component.buildTaskSemantics
 import com.infinite.progress.ui.icons.AppIcons
 import com.infinite.progress.ui.nav.Routes
 import com.infinite.progress.ui.nav.rememberTabLazyState
 import com.infinite.progress.ui.nav.rememberTabScrollState
 import com.infinite.progress.ui.theme.LocalMotionEnabled
+import com.infinite.progress.util.DateUtils
 import java.time.LocalDate
+import kotlinx.coroutines.launch
 
 /**
  * 主页 = 今日工作台（03），云端仪表盘风格。
@@ -108,148 +119,197 @@ import java.time.LocalDate
 fun HomeScreen(
     onOpenTasks: (TaskFilterArg) -> Unit,
     onOpenAbout: () -> Unit = {},
+    onOpenTask: (String, Rect) -> Unit = { _, _ -> },
     vm: HomeViewModel = viewModel(),
 ) {
     val ui by vm.ui.collectAsStateWithLifecycle()
     val profile by vm.profile.collectAsStateWithLifecycle()
-    // 瀑布流功能已移除，任务恒为横条
-    val waterfallMode = false
     var linking by remember { mutableStateOf(false) }
-    var quickAdd by remember { mutableStateOf(false) }
+    var linkOrigin by remember { mutableStateOf(Rect.Zero) }
     // 热力图当前选中的类别（0 打卡 / 1 练习 / 2 运动），提升到这里让「贴片卡片」跟着联动
     var heatTab by rememberSaveable { mutableIntStateOf(0) }
+
+    val context = LocalContext.current
+    val frameworkStore = remember { HomeFrameworksStore(context.applicationContext) }
+    val scope = rememberCoroutineScope()
+    var homeView by remember { mutableStateOf<HomeView?>(null) }
+    var viewMenuOpen by remember { mutableStateOf(false) }
+    var viewFabBounds by remember { mutableStateOf(Rect.Zero) }
+    LaunchedEffect(frameworkStore) {
+        frameworkStore.view.collect { homeView = it }
+    }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 840.dp
         val homeListState = rememberTabLazyState(Routes.HOME)
-        if (wide) {
-            val wideScroll = rememberTabScrollState(Routes.HOME)
-            ScrollToTopEffect(wideScroll)
-            PullRefreshContainer(
-                refreshing = ui.refreshing,
-                onRefresh = { vm.refresh() },
-                modifier = Modifier.fillMaxSize(),
-            ) {
-            Row(
-                Modifier
-                    .fillMaxSize()
-                    .verticalScroll(wideScroll)
-                    .padding(20.dp),
-                horizontalArrangement = Arrangement.spacedBy(20.dp),
-            ) {
-                Column(Modifier.weight(1.5f), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    // 今日工作台固定在最上面，不参与排序
-                    DashboardHero(overview = ui.overview, profile = profile, newVersion = ui.newVersionAvailable, onLinkGitHub = { linking = true }, onUnlinkGitHub = { vm.unlinkGitHub() }, onOpenTasks = { onOpenTasks(TaskFilterArg.Today) }, onOpenAbout = onOpenAbout)
-                    // 其余模块顺序由设置决定（默认：今日待办 → 贴片卡片 → 热力图）
-                    ui.modules.order.filter { it != HomeModule.HEATMAP }.forEach { m ->
-                        when (m) {
-                            HomeModule.TODAY -> if (ui.modules.today) {
-                                DashboardCard {
-                                    TodayTasksSection(ui.todayTasks, vm::complete, { quickAdd = true }, waterfallMode) {
-                                        onOpenTasks(TaskFilterArg.Today)
+        val wideScroll = rememberTabScrollState(Routes.HOME)
+        val currentView = homeView
+        when (currentView) {
+            null -> Unit
+            HomeView.WORKBENCH -> {
+                if (wide) {
+                    ScrollToTopEffect(wideScroll)
+                    PullRefreshContainer(
+                        refreshing = ui.refreshing,
+                        onRefresh = { vm.refresh() },
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
+                    Row(
+                        Modifier
+                            .fillMaxSize()
+                            .verticalScroll(wideScroll)
+                            .padding(start = 20.dp, top = 20.dp, end = 20.dp, bottom = 96.dp),
+                        horizontalArrangement = Arrangement.spacedBy(20.dp),
+                    ) {
+                        Column(Modifier.weight(1.5f), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                            // 今日工作台固定在最上面，不参与排序
+                            DashboardHero(overview = ui.overview, profile = profile, newVersion = ui.newVersionAvailable, onLinkGitHub = { rect -> linkOrigin = rect; linking = true }, onUnlinkGitHub = { vm.unlinkGitHub() }, onOpenTasks = { onOpenTasks(TaskFilterArg.Today) }, onOpenAbout = onOpenAbout)
+                            // 其余模块顺序由设置决定（默认：今日待办 → 贴片卡片 → 热力图）
+                            ui.modules.order.filter { it != HomeModule.HEATMAP }.forEach { m ->
+                                when (m) {
+                                    HomeModule.TODAY -> if (ui.modules.today) {
+                                        DashboardCard {
+                                            TodayTasksSection(
+                                                ui.todayTasks,
+                                                vm::complete,
+                                                onQuickAdd = { rect -> TaskActionOverlayBus.openQuickAdd(rect) },
+                                                onOpenTask = onOpenTask,
+                                            ) {
+                                                onOpenTasks(TaskFilterArg.Today)
+                                            }
+                                        }
+                                        if (ui.doneToday.isNotEmpty()) {
+                                            DashboardCard { DoneTasksSection(ui.doneToday, vm::uncomplete) }
+                                        }
+                                    }
+                                    HomeModule.OVERVIEW -> if (ui.modules.overview) {
+                                        StatStack(
+                                            ui = ui,
+                                            tab = heatTab,
+                                            onTab = { heatTab = it },
+                                            onRange = { r, span -> vm.setRange(r, span) },
+                                        )
+                                    }
+                                    HomeModule.HEATMAP -> Unit
+                                }
+                            }
+                            DashboardCard { ArchiveSection(ui.archivedPreview) { onOpenTasks(TaskFilterArg.Archived) } }
+                            AbandonedSection(ui.abandoned, vm::restore)
+                        }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                            if (ui.modules.heatmap) {
+                                HeatmapStack(ui, heatTab) { heatTab = it }
+                            }
+                        }
+                    }
+                    }
+                } else {
+                    ScrollToTopEffect(homeListState)
+                    PullRefreshContainer(
+                        refreshing = ui.refreshing,
+                        onRefresh = { vm.refresh() },
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
+                    Box(Modifier.fillMaxSize()) {
+                    LazyColumn(
+                        state = homeListState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        // 今日工作台固定第一，下面的模块按设置顺序排（默认：今日待办 → 贴片卡片 → 热力图）
+                        item(key = "hero") {
+                            DashboardHero(overview = ui.overview, profile = profile, newVersion = ui.newVersionAvailable, onLinkGitHub = { rect -> linkOrigin = rect; linking = true }, onUnlinkGitHub = { vm.unlinkGitHub() }, onOpenTasks = { onOpenTasks(TaskFilterArg.Today) }, onOpenAbout = onOpenAbout)
+                        }
+                        ui.modules.order.forEach { m ->
+                            when (m) {
+                                HomeModule.TODAY -> if (ui.modules.today) {
+                                    item(key = "today") {
+                                        DashboardCard {
+                                            TodayTasksSection(
+                                                ui.todayTasks,
+                                                vm::complete,
+                                                onQuickAdd = { rect -> TaskActionOverlayBus.openQuickAdd(rect) },
+                                                onOpenTask = onOpenTask,
+                                            ) {
+                                                onOpenTasks(TaskFilterArg.Today)
+                                            }
+                                        }
+                                    }
+                                    if (ui.doneToday.isNotEmpty()) {
+                                        item(key = "done") { DashboardCard { DoneTasksSection(ui.doneToday, vm::uncomplete) } }
                                     }
                                 }
-                                if (ui.doneToday.isNotEmpty()) {
-                                    DashboardCard { DoneTasksSection(ui.doneToday, vm::uncomplete) }
-                                }
-                            }
-                            HomeModule.OVERVIEW -> if (ui.modules.overview) {
-                                StatStack(
-                                    ui = ui,
-                                    tab = heatTab,
-                                    onTab = { heatTab = it },
-                                    onRange = { r, span -> vm.setRange(r, span) },
-                                )
-                            }
-                            HomeModule.HEATMAP -> Unit
-                        }
-                    }
-                    DashboardCard { ArchiveSection(ui.archivedPreview) { onOpenTasks(TaskFilterArg.Archived) } }
-                    AbandonedSection(ui.abandoned, vm::restore)
-                }
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    if (ui.modules.heatmap) {
-                        HeatmapStack(ui, heatTab) { heatTab = it }
-                    }
-                }
-            }
-            }
-        } else {
-            ScrollToTopEffect(homeListState)
-            PullRefreshContainer(
-                refreshing = ui.refreshing,
-                onRefresh = { vm.refresh() },
-                modifier = Modifier.fillMaxSize(),
-            ) {
-            Box(Modifier.fillMaxSize()) {
-            LazyColumn(
-                state = homeListState,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                // 今日工作台固定第一，下面的模块按设置顺序排（默认：今日待办 → 贴片卡片 → 热力图）
-                item(key = "hero") {
-                    DashboardHero(overview = ui.overview, profile = profile, newVersion = ui.newVersionAvailable, onLinkGitHub = { linking = true }, onUnlinkGitHub = { vm.unlinkGitHub() }, onOpenTasks = { onOpenTasks(TaskFilterArg.Today) }, onOpenAbout = onOpenAbout)
-                }
-                ui.modules.order.forEach { m ->
-                    when (m) {
-                        HomeModule.TODAY -> if (ui.modules.today) {
-                            item(key = "today") {
-                                DashboardCard {
-                                    TodayTasksSection(ui.todayTasks, vm::complete, { quickAdd = true }, waterfallMode) {
-                                        onOpenTasks(TaskFilterArg.Today)
+                                HomeModule.OVERVIEW -> if (ui.modules.overview) {
+                                    item(key = "stats") {
+                                        StatStack(
+                                            ui = ui,
+                                            tab = heatTab,
+                                            onTab = { heatTab = it },
+                                            onRange = { r, span -> vm.setRange(r, span) },
+                                        )
                                     }
                                 }
-                            }
-                            if (ui.doneToday.isNotEmpty()) {
-                                item(key = "done") { DashboardCard { DoneTasksSection(ui.doneToday, vm::uncomplete) } }
-                            }
-                        }
-                        HomeModule.OVERVIEW -> if (ui.modules.overview) {
-                            item(key = "stats") {
-                                StatStack(
-                                    ui = ui,
-                                    tab = heatTab,
-                                    onTab = { heatTab = it },
-                                    onRange = { r, span -> vm.setRange(r, span) },
-                                )
+                                HomeModule.HEATMAP -> if (ui.modules.heatmap) {
+                                    item(key = "heatmap") { HeatmapStack(ui, heatTab) { heatTab = it } }
+                                }
                             }
                         }
-                        HomeModule.HEATMAP -> if (ui.modules.heatmap) {
-                            item(key = "heatmap") { HeatmapStack(ui, heatTab) { heatTab = it } }
+                        item(key = "archive") {
+                            DashboardCard { ArchiveSection(ui.archivedPreview) { onOpenTasks(TaskFilterArg.Archived) } }
+                        }
+                        if (ui.abandoned.isNotEmpty()) {
+                            item(key = "abandoned") { AbandonedSection(ui.abandoned, vm::restore) }
                         }
                     }
+                    }
+                    }
                 }
-                item(key = "archive") {
-                    DashboardCard { ArchiveSection(ui.archivedPreview) { onOpenTasks(TaskFilterArg.Archived) } }
-                }
-                item(key = "abandoned") { AbandonedSection(ui.abandoned, vm::restore) }
             }
+            HomeView.SOP, HomeView.PEST_SWOT, HomeView.FOUR_P -> {
+                HomeFrameworksPanel(
+                    view = currentView,
+                    store = frameworkStore,
+                    modifier = Modifier.fillMaxSize(),
+                )
             }
+        }
+
+        // 右下角视图切换 FAB：与 TasksScreen「新建任务」同款 56dp FloatingActionButton，位于底栏上方
+        Box(
+            Modifier
+                .align(Alignment.BottomEnd)
+                .padding(16.dp),
+        ) {
+            FloatingActionButton(
+                onClick = { viewMenuOpen = true },
+                modifier = Modifier.onGloballyPositioned { viewFabBounds = it.boundsInRoot() },
+            ) {
+                Icon(AppIcons.Checklist, contentDescription = "切换首页视图")
             }
+        }
+
+        if (viewMenuOpen) {
+            HomeViewSwitchOverlay(
+                origin = viewFabBounds,
+                current = homeView ?: HomeView.WORKBENCH,
+                onSelect = { selected -> scope.launch { frameworkStore.setView(selected) } },
+                onDismiss = { viewMenuOpen = false },
+            )
+        }
+
+        if (linking) {
+            LinkGitHubDialog(
+                origin = linkOrigin,
+                onDismiss = { linking = false },
+                onConfirm = { login ->
+                    vm.linkGitHub(login)
+                    linking = false
+                },
+            )
         }
     }
 
-    if (linking) {
-        LinkGitHubDialog(
-            onDismiss = { linking = false },
-            onConfirm = { login ->
-                vm.linkGitHub(login)
-                linking = false
-            },
-        )
-    }
-
-    if (quickAdd) {
-        QuickAddDialog(
-            onDismiss = { quickAdd = false },
-            onCreate = { items ->
-                vm.createTasks(items)
-                quickAdd = false
-            },
-        )
-    }
 }
 
 /** 首页跳打卡页携带的预置筛选（03 §1）。 */
@@ -277,7 +337,7 @@ private fun DashboardHero(
     overview: StatsOverview,
     profile: GitHubProfile?,
     newVersion: String?,
-    onLinkGitHub: () -> Unit,
+    onLinkGitHub: (Rect) -> Unit,
     onUnlinkGitHub: () -> Unit,
     onOpenTasks: () -> Unit,
     onOpenAbout: () -> Unit,
@@ -293,7 +353,7 @@ private fun DashboardHero(
         hour < 18 -> "下午好"
         else -> "晚上好"
     }
-    val today = LocalDate.now()
+    val today = DateUtils.logicalTodayDate()
     val dow = arrayOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")[today.dayOfWeek.value - 1]
     val dateStr = "${today.monthValue}月${today.dayOfMonth}日 · $dow"
     val motionOn = LocalMotionEnabled.current
@@ -411,8 +471,12 @@ private fun NewVersionBadge(version: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun LinkGitHubChip(onClick: () -> Unit) {
-    TextButton(onClick = onClick) {
+private fun LinkGitHubChip(onClick: (Rect) -> Unit) {
+    var bounds by remember { mutableStateOf(Rect.Zero) }
+    TextButton(
+        onClick = { onClick(bounds) },
+        modifier = Modifier.onGloballyPositioned { bounds = it.boundsInRoot() },
+    ) {
         Icon(AppIcons.Message, contentDescription = null, modifier = Modifier.size(16.dp))
         Spacer(Modifier.width(4.dp))
         Text("关联 GitHub", style = MaterialTheme.typography.labelMedium, maxLines = 1)
@@ -420,30 +484,42 @@ private fun LinkGitHubChip(onClick: () -> Unit) {
 }
 
 @Composable
-private fun LinkGitHubDialog(onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
+private fun LinkGitHubDialog(
+    origin: Rect = Rect.Zero,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
     var login by remember { mutableStateOf("") }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("关联 GitHub") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    "填好 GitHub 用户名，右上角就会亮出头像喵",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                OutlinedTextField(
-                    value = login,
-                    onValueChange = { login = it },
-                    label = { Text("GitHub 用户名") },
-                    singleLine = true,
-                )
+    com.infinite.progress.ui.component.ContainerTransformOverlay(
+        origin = origin,
+        onDismiss = onDismiss,
+    ) { maxHeight, close ->
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(max = maxHeight)
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text("关联 GitHub", style = MaterialTheme.typography.titleLarge)
+            Text(
+                "填好 GitHub 用户名，右上角就会亮出头像喵",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            OutlinedTextField(
+                value = login,
+                onValueChange = { login = it },
+                label = { Text("GitHub 用户名") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = close) { Text("取消") }
+                Spacer(Modifier.width(8.dp))
+                TextButton(enabled = login.isNotBlank(), onClick = { onConfirm(login) }) { Text("保存") }
             }
-        },
-        confirmButton = {
-            TextButton(enabled = login.isNotBlank(), onClick = { onConfirm(login) }) { Text("保存") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
-    )
+        }
+    }
 }
 
 /**
@@ -460,15 +536,24 @@ private fun HeatmapStack(ui: HomeUiState, tab: Int, onTabChange: (Int) -> Unit) 
     )
 
     Column(Modifier.fillMaxWidth()) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("热力图", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-            tabs.forEachIndexed { i, t ->
-                FilterChip(
-                    selected = tab == i,
-                    onClick = { onTabChange(i) },
-                    label = { Text(t.first) },
-                    modifier = Modifier.padding(start = 6.dp),
-                )
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                "热力图",
+                style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.align(Alignment.CenterVertically),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                tabs.forEachIndexed { i, t ->
+                    FilterChip(
+                        selected = tab == i,
+                        onClick = { onTabChange(i) },
+                        label = { Text(t.first, maxLines = 1, softWrap = false) },
+                    )
+                }
             }
         }
         Spacer(Modifier.height(10.dp))
@@ -744,10 +829,11 @@ private fun StatCard(
 private fun TodayTasksSection(
     tasks: List<Task>,
     onCheckIn: (String) -> Unit,
-    onQuickAdd: () -> Unit,
-    waterfall: Boolean,
+    onQuickAdd: (Rect) -> Unit,
+    onOpenTask: (String, Rect) -> Unit,
     onSeeAll: () -> Unit,
 ) {
+    var quickAddBounds by remember { mutableStateOf(Rect.Zero) }
     Column(Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
             Text(
@@ -755,7 +841,10 @@ private fun TodayTasksSection(
                 style = MaterialTheme.typography.titleLarge,
                 modifier = Modifier.weight(1f),
             )
-            IconButton(onClick = onQuickAdd, modifier = Modifier.size(40.dp)) {
+            IconButton(
+                onClick = { onQuickAdd(quickAddBounds) },
+                modifier = Modifier.size(40.dp).onGloballyPositioned { quickAddBounds = it.boundsInRoot() },
+            ) {
                 Icon(AppIcons.Edit, contentDescription = "文本添加任务")
             }
             TextButton(onClick = onSeeAll) { Text("全部") }
@@ -767,21 +856,14 @@ private fun TodayTasksSection(
             animating.retainAll(tasks.map { it.id }.toSet())
         }
         Column(Modifier.animateContentSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (waterfall) {
-                TodayWaterfallGrid(
-                    tasks = tasks,
-                    onAnimStart = { id -> if (!animating.contains(id)) animating.add(id) },
-                    onCheckIn = { id -> onCheckIn(id) },
-                )
-            } else {
-                tasks.forEach { task ->
-                    key(task.id) {
-                        TodayTaskRow(
-                            task = task,
-                            onAnimStart = { if (!animating.contains(task.id)) animating.add(task.id) },
-                            onCheckIn = { onCheckIn(task.id) },
-                        )
-                    }
+            tasks.forEach { task ->
+                key(task.id) {
+                    TodayTaskRow(
+                        task = task,
+                        onAnimStart = { if (!animating.contains(task.id)) animating.add(task.id) },
+                        onCheckIn = { onCheckIn(task.id) },
+                        onOpenTask = onOpenTask,
+                    )
                 }
             }
             if (tasks.isEmpty() || tasks.all { animating.contains(it.id) }) {
@@ -792,9 +874,8 @@ private fun TodayTasksSection(
 }
 
 @Composable
-private fun TodayTaskRow(task: Task, onAnimStart: () -> Unit = {}, onCheckIn: () -> Unit) {
-    var detail by remember { mutableStateOf(false) }
-    if (detail) TaskDetailDialog(task, onDismiss = { detail = false })
+private fun TodayTaskRow(task: Task, onAnimStart: () -> Unit = {}, onCheckIn: () -> Unit, onOpenTask: (String, Rect) -> Unit) {
+    var bounds by remember { mutableStateOf(Rect.Zero) }
     val fx = LocalCompleteFx.current
     CompletionEffectBox(
         effect = fx.effect,
@@ -809,7 +890,8 @@ private fun TodayTaskRow(task: Task, onAnimStart: () -> Unit = {}, onCheckIn: ()
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .clickable { detail = true }
+                    .onGloballyPositioned { bounds = it.boundsInRoot() }
+                    .clickable { onOpenTask(task.id, bounds) }
                     .padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 8.dp)
                     .semantics(mergeDescendants = true) { contentDescription = buildTaskSemantics(task) },
                 verticalAlignment = Alignment.CenterVertically,
@@ -841,87 +923,6 @@ private fun TodayTaskRow(task: Task, onAnimStart: () -> Unit = {}, onCheckIn: ()
                         contentDescription = "完成任务：${task.title}",
                         tint = MaterialTheme.colorScheme.primary,
                     )
-                }
-            }
-        }
-    }
-}
-
-/** 两列瀑布流（非懒加载）：每行 2 张紧凑打卡卡片，避免与外层 LazyColumn 嵌套滚动。 */
-@Composable
-private fun TodayWaterfallGrid(
-    tasks: List<Task>,
-    onAnimStart: (String) -> Unit,
-    onCheckIn: (String) -> Unit,
-) {
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        tasks.chunked(2).forEach { row ->
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.Top,
-            ) {
-                row.forEach { task ->
-                    key(task.id) {
-                        TodayWaterfallCard(
-                            task = task,
-                            onAnimStart = { onAnimStart(task.id) },
-                            onCheckIn = { onCheckIn(task.id) },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
-                if (row.size == 1) Spacer(Modifier.weight(1f))
-            }
-        }
-    }
-}
-
-/** 首页今日待办的紧凑卡片：点标题看详情，勾选完成（带动效），与横条 TodayTaskRow 交互一致。 */
-@Composable
-private fun TodayWaterfallCard(
-    task: Task,
-    onAnimStart: () -> Unit,
-    onCheckIn: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    var detail by remember { mutableStateOf(false) }
-    if (detail) TaskDetailDialog(task, onDismiss = { detail = false })
-    val fx = LocalCompleteFx.current
-    CompletionEffectBox(
-        effect = fx.effect,
-        soundEnabled = fx.soundEnabled,
-        onFinished = onCheckIn,
-        onAnimStart = onAnimStart,
-    ) { trigger ->
-        Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant,
-            modifier = modifier.fillMaxWidth(),
-        ) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clickable { detail = true }
-                    .padding(horizontal = 10.dp, vertical = 8.dp)
-                    .semantics(mergeDescendants = true) { contentDescription = buildTaskSemantics(task) },
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                PriorityDot(task.priority)
-                Spacer(Modifier.width(6.dp))
-                if (task.daily) {
-                    DailyBadge()
-                    Spacer(Modifier.width(4.dp))
-                }
-                Text(
-                    task.title,
-                    style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                FilledTonalIconButton(onClick = trigger, modifier = Modifier.size(32.dp)) {
-                    Icon(AppIcons.CheckCircle, contentDescription = "完成任务：${task.title}", tint = MaterialTheme.colorScheme.primary)
                 }
             }
         }

@@ -246,7 +246,7 @@ fn daily_task_stays_active_and_rolls_forward() {
 }
 
 #[test]
-fn daily_completion_creates_permanent_snapshot_and_undo_removes_it() {
+fn daily_completion_no_longer_creates_completed_snapshot() {
     let c = fresh();
     let mut t = sample("d1");
     t.daily = true;
@@ -258,28 +258,120 @@ fn daily_completion_creates_permanent_snapshot_and_undo_removes_it() {
     };
     db::complete_task(&c, "d1", at).unwrap();
 
-    // 生成一条已完成快照：linked_prev_id=d1、plan_date=当天、status=Completed
+    // v18 起每日任务结算只进 daily_task_tally，不再往 task 表写「已完成任务」快照
     let all = db::query_tasks(&c, &TaskQuery::default()).unwrap().items;
-    let snaps: Vec<_> = all
-        .iter()
-        .filter(|x| x.linked_prev_id.as_deref() == Some("d1"))
-        .collect();
-    assert_eq!(snaps.len(), 1, "每日任务完成应生成一条已完成快照");
-    assert_eq!(snaps[0].status, TaskStatus::Completed);
-    assert_eq!(snaps[0].plan_date, "2026-12-03");
-    // 原始每日任务仍 ACTIVE，可次日再次出现
+    assert_eq!(all.len(), 1, "不应再生成已完成快照行");
+    assert!(all.iter().all(|x| x.linked_prev_id.is_none()));
     assert_eq!(all.iter().find(|x| x.id == "d1").unwrap().status, TaskStatus::Active);
+    assert_eq!(all.iter().find(|x| x.id == "d1").unwrap().last_done_date.as_deref(), Some("2026-12-03"));
 
-    // 通过快照行撤回：快照删除、checkin 删除、原始 last_done_date 清空
-    let snap_id = snaps[0].id.clone();
-    db::uncomplete_task(&c, &snap_id, at).unwrap();
+    // 用原始任务 id 撤回：last_done_date 清空、checkin 删除
+    db::uncomplete_task(&c, "d1", at).unwrap();
     let after = db::query_tasks(&c, &TaskQuery::default()).unwrap().items;
     assert!(after.iter().find(|x| x.id == "d1").unwrap().last_done_date.is_none());
-    assert!(after.iter().all(|x| x.linked_prev_id.as_deref() != Some("d1")));
     let n: i64 = c
         .query_row("SELECT COUNT(*) FROM checkin WHERE task_id='d1'", [], |r| r.get(0))
         .unwrap();
     assert_eq!(n, 0);
+}
+
+#[test]
+fn logical_date_boundary_is_4am_in_rust() {
+    use chrono::TimeZone;
+    let before = chrono::Local.with_ymd_and_hms(2026, 12, 11, 3, 59, 0).unwrap().timestamp_millis();
+    let after = chrono::Local.with_ymd_and_hms(2026, 12, 11, 4, 0, 0).unwrap().timestamp_millis();
+    assert_eq!(db::local_date_from_millis(before), "2026-12-10");
+    assert_eq!(db::local_date_from_millis(after), "2026-12-11");
+    assert_eq!(db::logic_date_from_millis(before), "2026-12-10");
+}
+
+#[test]
+fn migration_v18_merges_legacy_daily_snapshots_into_tally_and_removes_them() {
+    use chrono::TimeZone;
+    let c = fresh();
+    c.execute_batch("PRAGMA user_version = 17;").unwrap();
+
+    let mut t = sample("legacy1");
+    t.daily = true;
+    t.plan_date = "2026-12-01".into();
+    t.created_at = chrono::Local.with_ymd_and_hms(2026, 12, 1, 9, 0, 0).unwrap().timestamp_millis();
+    db::upsert_task(&c, &t).unwrap();
+
+    // 旧版每日任务打卡留下的「已完成」快照（daily=1 / linked_prev_id 非空 / status=Completed）
+    let mut snap = sample("legacysnap1");
+    snap.daily = true;
+    snap.plan_date = "2026-12-01".into();
+    snap.status = TaskStatus::Completed;
+    snap.completed_at =
+        Some(chrono::Local.with_ymd_and_hms(2026, 12, 1, 10, 0, 0).unwrap().timestamp_millis());
+    snap.linked_prev_id = Some("legacy1".into());
+    snap.last_done_date = Some("2026-12-01".into());
+    db::upsert_task(&c, &snap).unwrap();
+
+    // 先按 settle 口径把 settled_through 设到 12-02（12-01 无 checkin 会被算逾期），
+    // 再把 tally 清零 —— 模拟「v14 之前的逐任务统计是空的，只有旧快照」。
+    db::settle_daily(&c, "2026-12-03").unwrap();
+    c.execute("UPDATE daily_task_tally SET expected = 0, overdue = 0 WHERE task_id = 'legacy1'", [])
+        .unwrap();
+
+    db::migrate(&c).unwrap();
+    let v: i32 = c.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+    assert_eq!(v, db::CURRENT_SCHEMA);
+
+    // 旧快照行（含 task_log）已清掉，不再出现在「已完成任务」列表
+    let all = db::query_tasks(&c, &TaskQuery::default()).unwrap().items;
+    assert!(all.iter().all(|x| x.linked_prev_id.is_none()), "旧每日任务快照应已移除");
+    // 快照那天的 checkin 被补齐（旧快照已转成已打卡事实）
+    let ck: i64 = c
+        .query_row("SELECT COUNT(*) FROM checkin WHERE task_id='legacy1' AND date='2026-12-01'", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(ck, 1, "旧快照应补齐为当天 checkin");
+    // 逐任务统计按 checkin 重算：12-01（旧快照=完成）、12-02（没做=逾期）→ 应做 2 / 逾期 1 / 完成 1
+    let tally = db::daily_tally(&c).unwrap();
+    let row = tally.iter().find(|r| r.task_id == "legacy1").unwrap();
+    assert_eq!(row.expected, 2);
+    assert_eq!(row.overdue, 1);
+    assert_eq!(row.completed, 1);
+
+    // 可重入：再跑一次 migrate 不重复累加、不报错
+    db::migrate(&c).unwrap();
+    let row2 = db::daily_tally(&c).unwrap().into_iter().find(|r| r.task_id == "legacy1").unwrap();
+    assert_eq!(row2.expected, 2);
+    assert_eq!(row2.overdue, 1);
+}
+
+#[test]
+fn daily_edit_backfill_recalculates_tally() {
+    use chrono::TimeZone;
+    let c = fresh();
+    let mut t = sample("edit1");
+    t.daily = true;
+    t.plan_date = "2026-12-01".into();
+    t.created_at = chrono::Local.with_ymd_and_hms(2026, 12, 1, 9, 0, 0).unwrap().timestamp_millis();
+    db::upsert_task(&c, &t).unwrap();
+
+    let info = db::daily_task_edit_list(&c, "2026-12-04").unwrap();
+    assert_eq!(info.len(), 1);
+    assert_eq!(info[0].days.len(), 3, "12-01..12-03 已结算三天");
+    assert!(info[0].days.iter().all(|d| !d.done));
+    assert_eq!(info[0].expected, 3);
+    assert_eq!(info[0].overdue, 3);
+
+    // 补签 12-02 → overdue 减 1，completed 变 1
+    assert!(db::set_daily_day_done(&c, "edit1", "2026-12-02", true).unwrap());
+    let row = db::daily_tally(&c).unwrap().into_iter().find(|r| r.task_id == "edit1").unwrap();
+    assert_eq!(row.expected, 3);
+    assert_eq!(row.overdue, 2);
+    assert_eq!(row.completed, 1);
+
+    // 撤销补签 → 回到原状
+    assert!(db::set_daily_day_done(&c, "edit1", "2026-12-02", false).unwrap());
+    let row2 = db::daily_tally(&c).unwrap().into_iter().find(|r| r.task_id == "edit1").unwrap();
+    assert_eq!(row2.overdue, 3);
+    assert_eq!(row2.completed, 0);
+
+    // 未结算的日期（今天）不可编辑
+    assert!(!db::set_daily_day_done(&c, "edit1", "2026-12-04", true).unwrap());
 }
 
 #[test]
@@ -768,4 +860,289 @@ fn pomodoro_daily_agg_survives_record_prune() {
     assert_eq!(agg["focusCount"].as_i64().unwrap(), 3);
     assert_eq!(agg["focusMs"].as_i64().unwrap(), 3 * 1_500_000);
     assert_eq!(agg["tasks"].as_array().unwrap().len(), 1);
+}
+
+/// 清空数据必须覆盖 omikuji_draw / top5_event / workout_rest，同时**保留**内置动作模板 exercise。
+#[test]
+fn clear_all_clears_omikuji_top5_workout_rest_and_keeps_exercise() {
+    use crate::model::Top5Event;
+    let c = fresh();
+
+    // omikuji_draw
+    db::save_omikuji(
+        &c,
+        &OmikujiDraw {
+            id: "o1".into(),
+            at: 1,
+            level: "吉".into(),
+            message: "测试".into(),
+            kind: "事业".into(),
+            batch: 0,
+            stick_no: 3,
+            aspects: "[]".into(),
+        },
+    )
+    .unwrap();
+    // top5_event
+    db::save_top5(
+        &c,
+        "2026-12-05",
+        &[Top5Event { slot: 0, title: "写周报".into(), task_id: None }],
+    )
+    .unwrap();
+    // workout_rest
+    db::log_workout_rest(&c, "2026-12-05", "crunch", 1).unwrap();
+    // 一条普通业务数据
+    db::upsert_task(&c, &sample("t1")).unwrap();
+
+    let cnt = |sql: &str| -> i64 { c.query_row(sql, [], |r| r.get(0)).unwrap() };
+    // 清空前确认三张表确有数据、动作模板存在
+    assert_eq!(cnt("SELECT COUNT(*) FROM omikuji_draw"), 1);
+    assert_eq!(cnt("SELECT COUNT(*) FROM top5_event"), 1);
+    assert_eq!(cnt("SELECT COUNT(*) FROM workout_rest"), 1);
+    let exercise_before = db::list_exercises(&c).unwrap().len();
+    assert_eq!(exercise_before, 3, "内置三个动作模板应存在");
+
+    db::clear_all(&c).unwrap();
+
+    assert_eq!(cnt("SELECT COUNT(*) FROM omikuji_draw"), 0, "抽签历史应被清空");
+    assert_eq!(cnt("SELECT COUNT(*) FROM top5_event"), 0, "TOP5 事件应被清空");
+    assert_eq!(cnt("SELECT COUNT(*) FROM workout_rest"), 0, "训练休息日应被清空");
+    assert_eq!(cnt("SELECT COUNT(*) FROM task"), 0, "任务应被清空");
+    // 内置动作模板不可误删（开箱即用）
+    assert_eq!(
+        db::list_exercises(&c).unwrap().len(),
+        exercise_before,
+        "built-in exercise templates must survive clear_all"
+    );
+}
+
+/// import 能正确导入 daily_task_tally / daily_tally / pomodoro_daily / pomodoro_task_daily。
+#[test]
+fn import_migrates_tally_and_pomodoro_daily_tables() {
+    use sha2::{Digest, Sha256};
+    use std::io::Write;
+
+    let dir = std::env::temp_dir();
+    let stamp = uuid::Uuid::new_v4();
+    let src_db = dir.join(format!("ip-src-{stamp}.db")).to_string_lossy().to_string();
+    let zip_path = dir.join(format!("ip-src-{stamp}.zip")).to_string_lossy().to_string();
+
+    // 造一个当前版本、含四张表数据的源库
+    {
+        let c = Connection::open(&src_db).unwrap();
+        db::migrate(&c).unwrap();
+        c.execute(
+            "INSERT INTO daily_task_tally (task_id, expected, overdue) VALUES ('d1', 5, 2)",
+            [],
+        )
+        .unwrap();
+        c.execute(
+            "UPDATE daily_tally SET expected = 9, overdue = 3, settled_through = '2026-12-01' WHERE id = 1",
+            [],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO pomodoro_daily
+               (date, focus_count, focus_ms, attempts, interrupted, interruption_count)
+             VALUES ('2026-12-02', 4, 6000000, 5, 1, 2)",
+            [],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO pomodoro_task_daily (date, task_id, task_title, focus_ms, focus_count)
+             VALUES ('2026-12-02', 't9', '写代码', 1500000, 1)",
+            [],
+        )
+        .unwrap();
+    }
+
+    // 打包成 import 期望的 zip（app.db + manifest.json）
+    let bytes = std::fs::read(&src_db).unwrap();
+    let checksum = {
+        let mut h = Sha256::new();
+        h.update(&bytes);
+        h.finalize().iter().map(|b| format!("{:02x}", b)).collect::<String>()
+    };
+    {
+        let f = std::fs::File::create(&zip_path).unwrap();
+        let mut z = zip::ZipWriter::new(f);
+        let opts = zip::write::FileOptions::default();
+        z.start_file("app.db", opts).unwrap();
+        z.write_all(&bytes).unwrap();
+        z.start_file("manifest.json", opts).unwrap();
+        z.write_all(
+            format!(
+                "{{\"schemaVersion\":{},\"dbChecksum\":\"{checksum}\"}}",
+                db::CURRENT_SCHEMA
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+        z.finish().unwrap();
+    }
+
+    // 目标库：全新迁移，先放一条会被导入覆盖的脏数据
+    let target = fresh();
+    target
+        .execute(
+            "INSERT INTO daily_task_tally (task_id, expected, overdue) VALUES ('old', 1, 1)",
+            [],
+        )
+        .unwrap();
+
+    export::import(&target, &zip_path, &dir.to_string_lossy()).unwrap();
+
+    let cnt = |sql: &str| -> i64 { target.query_row(sql, [], |r| r.get(0)).unwrap() };
+
+    // daily_task_tally：脏数据被清、源数据进来
+    assert_eq!(cnt("SELECT COUNT(*) FROM daily_task_tally"), 1);
+    let (exp, over): (i64, i64) = target
+        .query_row(
+            "SELECT expected, overdue FROM daily_task_tally WHERE task_id = 'd1'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!((exp, over), (5, 2));
+
+    // daily_tally：单行汇总被导入
+    let (dexp, dover, settled): (i64, i64, Option<String>) = target
+        .query_row(
+            "SELECT expected, overdue, settled_through FROM daily_tally WHERE id = 1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!((dexp, dover), (9, 3));
+    assert_eq!(settled.as_deref(), Some("2026-12-01"));
+
+    // pomodoro_daily
+    assert_eq!(cnt("SELECT COUNT(*) FROM pomodoro_daily"), 1);
+    let (fc, fm): (i64, i64) = target
+        .query_row(
+            "SELECT focus_count, focus_ms FROM pomodoro_daily WHERE date = '2026-12-02'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!((fc, fm), (4, 6_000_000));
+
+    // pomodoro_task_daily
+    assert_eq!(cnt("SELECT COUNT(*) FROM pomodoro_task_daily"), 1);
+    let title: String = target
+        .query_row(
+            "SELECT task_title FROM pomodoro_task_daily WHERE task_id = 't9'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(title, "写代码");
+
+    let _ = std::fs::remove_file(&src_db);
+    let _ = std::fs::remove_file(&zip_path);
+}
+
+/// v17：framework_state / sop_item / sop_log 的读写、按区间查询与删除级联。
+#[test]
+fn framework_state_and_sop_tables_roundtrip() {
+    use crate::model::{SopItem, SopLog};
+    let c = fresh();
+    assert_eq!(crate::db::CURRENT_SCHEMA, 18);
+    assert!(db::framework_is_empty(&c).unwrap());
+
+    db::framework_state_set(&c, "quadrants", r#"{"pest_p":"政策"}"#).unwrap();
+    assert_eq!(
+        db::framework_state_get(&c, "quadrants").unwrap().as_deref(),
+        Some(r#"{"pest_p":"政策"}"#)
+    );
+    // 覆盖更新不新增行
+    db::framework_state_set(&c, "quadrants", r#"{"pest_p":"新政策"}"#).unwrap();
+    assert_eq!(
+        db::framework_state_get(&c, "quadrants").unwrap().as_deref(),
+        Some(r#"{"pest_p":"新政策"}"#)
+    );
+    assert!(db::framework_state_get(&c, "missing").unwrap().is_none());
+
+    let item = SopItem {
+        id: "sop1".into(),
+        title: "晨间流程".into(),
+        steps_json: r#"[{"id":"a","text":"喝水","done":false}]"#.into(),
+        daily_mode: true,
+        sort: 2,
+        created_at: 123,
+    };
+    db::upsert_sop_item(&c, &item).unwrap();
+    assert!(!db::framework_is_empty(&c).unwrap());
+    let items = db::list_sop_items(&c).unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].title, "晨间流程");
+    assert!(items[0].daily_mode);
+    assert_eq!(items[0].sort, 2);
+
+    let log1 = SopLog {
+        date: "2026-12-10".into(),
+        sop_id: "sop1".into(),
+        done_steps_json: r#"["a"]"#.into(),
+        completed: true,
+        at: 1000,
+    };
+    let log2 = SopLog {
+        date: "2026-12-11".into(),
+        sop_id: "sop1".into(),
+        done_steps_json: r#"[]"#.into(),
+        completed: false,
+        at: 2000,
+    };
+    db::save_sop_log(&c, &log1).unwrap();
+    db::save_sop_log(&c, &log2).unwrap();
+    // 同一天同一 SOP 覆盖，不产生重复行
+    db::save_sop_log(
+        &c,
+        &SopLog {
+            done_steps_json: r#"["a","b"]"#.into(),
+            at: 3000,
+            ..log1.clone()
+        },
+    )
+    .unwrap();
+    let logs = db::list_sop_logs(&c, "2026-12-10", "2026-12-10").unwrap();
+    assert_eq!(logs.len(), 1);
+    assert_eq!(logs[0].done_steps_json, r#"["a","b"]"#);
+    assert_eq!(logs[0].at, 3000);
+    assert_eq!(db::list_sop_logs(&c, "2026-12-01", "2026-12-31").unwrap().len(), 2);
+
+    // 删除 SOP 模板级联清掉它的历史日志
+    db::delete_sop_item(&c, "sop1").unwrap();
+    assert!(db::list_sop_items(&c).unwrap().is_empty());
+    assert!(db::list_sop_logs(&c, "0000-01-01", "9999-12-31").unwrap().is_empty());
+}
+
+/// 番茄钟按天聚合按当地 04:00 逻辑日归属：03:00 的记录归到前一天。
+#[test]
+fn pomodoro_daily_uses_four_am_logical_day() {
+    use chrono::TimeZone;
+    let c = fresh();
+    let at = chrono::Local
+        .with_ymd_and_hms(2026, 12, 11, 3, 0, 0)
+        .unwrap()
+        .timestamp_millis();
+    let rec = serde_json::json!({
+        "id": "pm-early",
+        "phase": "FOCUS",
+        "result": "COMPLETED",
+        "startedAt": at,
+        "endedAt": at + 1_500_000,
+        "plannedMs": 1_500_000,
+        "effectiveMs": 1_500_000,
+        "createdAt": at + 1_500_000,
+        "interruptions": [],
+    });
+    db::pomodoro_append_record(&c, &rec.to_string(), 100).unwrap();
+    let rows: Vec<String> = {
+        let mut st = c.prepare("SELECT date FROM pomodoro_daily").unwrap();
+        let v = st.query_map([], |r| r.get::<_, String>(0)).unwrap();
+        v.map(|r| r.unwrap()).collect()
+    };
+    assert_eq!(rows, vec!["2026-12-10".to_string()]);
 }

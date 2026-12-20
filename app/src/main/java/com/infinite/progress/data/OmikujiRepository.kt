@@ -1,5 +1,6 @@
 package com.infinite.progress.data
 
+import android.util.Log
 import com.infinite.progress.data.model.DataStats
 import com.infinite.progress.data.model.OmikujiDraw
 import com.infinite.progress.rust.NativeBridge
@@ -9,6 +10,8 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.builtins.ListSerializer
 
+private const val TAG = "RustOmikujiRepository"
+
 @Serializable
 private data class DrawResult(val draws: List<OmikujiDraw> = emptyList(), val pity: Int = 0)
 
@@ -17,6 +20,7 @@ class RustOmikujiRepository {
     suspend fun save(draw: OmikujiDraw) = withContext(Dispatchers.IO) {
         if (!NativeBridge.available) return@withContext
         runCatching { NativeBridge.saveOmikuji(AppJson.encodeToString(OmikujiDraw.serializer(), draw)) }
+            .onFailure { Log.w(TAG, "save(${draw.id}) failed", it) }
         Unit
     }
 
@@ -28,25 +32,28 @@ class RustOmikujiRepository {
                 val args = """{"count":$count,"pity":$pity,"threshold":$threshold,"now":${System.currentTimeMillis()}}"""
                 val r = AppJson.decodeFromString(DrawResult.serializer(), NativeBridge.drawOmikuji(args))
                 r.draws to r.pity
-            }.getOrDefault(emptyList<OmikujiDraw>() to pity)
+            }.onFailure { Log.w(TAG, "draw(count=$count, pity=$pity) failed", it) }
+                .getOrDefault(emptyList<OmikujiDraw>() to pity)
         }
 
     suspend fun list(limit: Int = 100): List<OmikujiDraw> = withContext(Dispatchers.IO) {
         if (!NativeBridge.available) return@withContext emptyList()
         runCatching {
             AppJson.decodeFromString(ListSerializer(OmikujiDraw.serializer()), NativeBridge.listOmikuji(limit.toLong()))
-        }.getOrDefault(emptyList())
+        }.onFailure { Log.w(TAG, "list(limit=$limit) failed", it) }.getOrDefault(emptyList())
     }
 
     suspend fun clear() = withContext(Dispatchers.IO) {
         if (!NativeBridge.available) return@withContext
         runCatching { NativeBridge.clearOmikuji() }
+            .onFailure { Log.w(TAG, "clear failed", it) }
         Unit
     }
 
     suspend fun stats(): DataStats = withContext(Dispatchers.IO) {
         if (!NativeBridge.available) return@withContext DataStats()
         runCatching { AppJson.decodeFromString(DataStats.serializer(), NativeBridge.dataStats()) }
+            .onFailure { Log.w(TAG, "stats failed", it) }
             .getOrDefault(DataStats())
     }
 }

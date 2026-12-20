@@ -18,8 +18,14 @@ import kotlinx.coroutines.flow.map
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 
+/**
+ * 默认 GitHub OAuth App Client ID：由本机 `local.properties` 的 `github.oauth.clientId` 在编译时注入，
+ * 公开仓库中默认留空（不会硬编码进源码，也不在界面中回显）；用户在「设置 → GitHub 留言板」填写自定义 ID 后会覆盖默认值。
+ */
+val DEFAULT_GITHUB_OAUTH_CLIENT_ID: String = com.infinite.progress.BuildConfig.GITHUB_OAUTH_CLIENT_ID
+
 /** 全局唯一 DataStore（settings + giscus 同库，避免同文件多实例）。 */
-private val Context.appDataStore: DataStore<Preferences> by preferencesDataStore(name = "settings")
+internal val Context.appDataStore: DataStore<Preferences> by preferencesDataStore(name = "settings")
 
 @Serializable
 enum class ThemeMode { FOLLOW_SYSTEM, WHITE, DARK_GRAY, DARK_BLACK, MONET }
@@ -27,12 +33,39 @@ enum class ThemeMode { FOLLOW_SYSTEM, WHITE, DARK_GRAY, DARK_BLACK, MONET }
 @Serializable
 enum class NightMode { FOLLOW_SYSTEM, LIGHT, DARK }
 
-/** 完成任务时的反馈动效：无 / 破碎 / 溶解。 */
+/** 完成任务时的反馈动效：无 / 破碎 / 溶解 / 盖章。 */
 @Serializable
 enum class CompleteEffect(val label: String) {
     NONE("无"),
     SHATTER("破碎"),
     DISSOLVE("溶解"),
+    STAMP("盖章"),
+}
+
+/** 主题配色预设：未启用莫奈动态取色时用来生成协调的日间 / 夜间配色方案。 */
+@Serializable
+enum class ThemeColorPreset(val label: String, val seed: Long) {
+    GREEN("森系绿", 0xFF2E7D32L),
+    BLUE("晴空蓝", 0xFF1976D2L),
+    PURPLE("薰衣草紫", 0xFF7B1FA2L),
+    ORANGE("暖阳橙", 0xFFE65100L),
+    PINK("樱花粉", 0xFFC2185BL),
+    TEAL("青瓷蓝绿", 0xFF00796BL),
+}
+
+/** 热力图皮肤：默认（GitHub 风格年度格）/ 可可萝签到纸（月历 + 盖章）。 */
+@Serializable
+enum class HeatmapSkin(val label: String) {
+    DEFAULT("默认"),
+    KOKKORO_STAMP("可可萝签到纸"),
+}
+
+/** 完成任务音效：默认合成短音 / 可可萝盖章声 / 静音。与热力图皮肤相互独立选择。 */
+@Serializable
+enum class CompleteSound(val label: String) {
+    DEFAULT("默认"),
+    STAMP("可可萝盖章声"),
+    MUTE("静音"),
 }
 
 /** 引用 01 §6 的 Settings 键。 */
@@ -40,6 +73,8 @@ enum class CompleteEffect(val label: String) {
 data class Settings(
     val themeMode: ThemeMode = ThemeMode.WHITE,
     val nightMode: NightMode = NightMode.FOLLOW_SYSTEM,
+    /** 未启用莫奈动态取色时使用的主题配色预设。 */
+    val themeColorPreset: ThemeColorPreset = ThemeColorPreset.GREEN,
     val monetEnabled: Boolean = true,
     val motionEnabled: Boolean = true,
     /** 预测式返回（返回手势可预览上一页）；关闭后返回是普通切换。 */
@@ -82,6 +117,10 @@ data class Settings(
     /** 留言板登录态 Cookie（github.com / giscus.app），重装或清缓存后用来恢复登录。 */
     val githubCookie: String? = null,
     val giscusCookie: String? = null,
+    /** GitHub OAuth App 的 Client ID（可选，设备码登录用，可由用户在「设置 → GitHub 留言板」自行填写；默认留空）。 */
+    val githubOAuthClientId: String? = DEFAULT_GITHUB_OAUTH_CLIENT_ID,
+    /** 设备码登录拿到的 access_token（持久化保存，退出登录时清除）。 */
+    val githubAccessToken: String? = null,
     /** 灵动岛常驻（澎湃OS 焦点通知，尽力适配）。 */
     val islandEnabled: Boolean = false,
     /** 摇一摇抽签（默认关，需在设置开启）。 */
@@ -96,9 +135,14 @@ data class Settings(
     val practiceTab: Int = 0,
     /** 完成任务反馈：动效 / 程序化音效 / 烟花 / 烟花音效。 */
     val completeEffect: CompleteEffect = CompleteEffect.SHATTER,
+    /** 旧布尔开关：保留用于旧版导出兼容，新逻辑以 [completeSoundMode] 为准。 */
     val completeSound: Boolean = true,
+    /** 完成音效选择（默认 / 可可萝盖章声 / 静音），与 [heatmapSkin] 相互独立。 */
+    val completeSoundMode: CompleteSound = CompleteSound.DEFAULT,
     val fireworks: Boolean = false,
     val fireworksSound: Boolean = true,
+    /** 热力图皮肤（默认 / 可可萝签到纸）。 */
+    val heatmapSkin: HeatmapSkin = HeatmapSkin.DEFAULT,
     /** 抽签保底计数、保底阈值、音效/震动。 */
     val omikujiPity: Int = 0,
     val omikujiPityThreshold: Int = 10,
@@ -156,6 +200,7 @@ class SettingsRepository(private val context: Context) {
     private object K {
         val THEME = stringPreferencesKey("theme_mode")
         val NIGHT = stringPreferencesKey("night_mode")
+        val THEME_COLOR = stringPreferencesKey("theme_color_preset")
         val MONET = booleanPreferencesKey("monet_enabled")
         val MOTION = booleanPreferencesKey("motion_enabled")
         val PREDICTIVE_BACK = booleanPreferencesKey("predictive_back_enabled")
@@ -192,6 +237,8 @@ class SettingsRepository(private val context: Context) {
         val GH_NAME = stringPreferencesKey("github_name")
         val GH_COOKIE = stringPreferencesKey("github_cookie")
         val GISCUS_COOKIE = stringPreferencesKey("giscus_cookie")
+        val GH_OAUTH_CLIENT_ID = stringPreferencesKey("github_oauth_client_id")
+        val GH_ACCESS_TOKEN = stringPreferencesKey("github_access_token")
         val ISLAND = booleanPreferencesKey("island_enabled")
         val SHAKE_DRAW = booleanPreferencesKey("shake_to_draw")
         val CAT_ENABLED = booleanPreferencesKey("cat_enabled")
@@ -201,8 +248,10 @@ class SettingsRepository(private val context: Context) {
         val PRACTICE_TAB = intPreferencesKey("practice_tab")
         val FX_EFFECT = stringPreferencesKey("complete_effect")
         val FX_SOUND = booleanPreferencesKey("complete_sound")
+        val FX_SOUND_MODE = stringPreferencesKey("complete_sound_mode")
         val FIREWORKS = booleanPreferencesKey("fireworks")
         val FIREWORKS_SOUND = booleanPreferencesKey("fireworks_sound")
+        val HEATMAP_SKIN = stringPreferencesKey("heatmap_skin")
         val OMI_PITY = intPreferencesKey("omikuji_pity")
         val OMI_THRESH = intPreferencesKey("omikuji_pity_threshold")
         val OMI_SOUND = booleanPreferencesKey("omikuji_sound")
@@ -224,6 +273,7 @@ class SettingsRepository(private val context: Context) {
         Settings(
             themeMode = enumOrDefault(p[K.THEME], ThemeMode.WHITE),
             nightMode = enumOrDefault(p[K.NIGHT], NightMode.FOLLOW_SYSTEM),
+            themeColorPreset = enumOrDefault(p[K.THEME_COLOR], ThemeColorPreset.GREEN),
             monetEnabled = p[K.MONET] ?: false,
             motionEnabled = p[K.MOTION] ?: true,
             predictiveBackEnabled = p[K.PREDICTIVE_BACK] ?: true,
@@ -256,6 +306,8 @@ class SettingsRepository(private val context: Context) {
             githubName = p[K.GH_NAME],
             githubCookie = p[K.GH_COOKIE],
             giscusCookie = p[K.GISCUS_COOKIE],
+            githubOAuthClientId = p[K.GH_OAUTH_CLIENT_ID]?.takeIf { it.isNotBlank() } ?: DEFAULT_GITHUB_OAUTH_CLIENT_ID,
+            githubAccessToken = p[K.GH_ACCESS_TOKEN],
             islandEnabled = p[K.ISLAND] ?: false,
             shakeToDraw = p[K.SHAKE_DRAW] ?: false,
             catEnabled = p[K.CAT_ENABLED] ?: false,
@@ -265,8 +317,13 @@ class SettingsRepository(private val context: Context) {
             practiceTab = p[K.PRACTICE_TAB] ?: 0,
             completeEffect = enumOrDefault(p[K.FX_EFFECT], CompleteEffect.SHATTER),
             completeSound = p[K.FX_SOUND] ?: true,
+            completeSoundMode = enumOrDefault(
+                p[K.FX_SOUND_MODE],
+                if (p[K.FX_SOUND] == false) CompleteSound.MUTE else CompleteSound.DEFAULT,
+            ),
             fireworks = p[K.FIREWORKS] ?: false,
             fireworksSound = p[K.FIREWORKS_SOUND] ?: true,
+            heatmapSkin = enumOrDefault(p[K.HEATMAP_SKIN], HeatmapSkin.DEFAULT),
             omikujiPity = p[K.OMI_PITY] ?: 0,
             omikujiPityThreshold = p[K.OMI_THRESH] ?: 10,
             omikujiSound = p[K.OMI_SOUND] ?: true,
@@ -287,6 +344,8 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setThemeMode(v: ThemeMode) = context.appDataStore.edit { it[K.THEME] = v.name }
     suspend fun setNightMode(v: NightMode) = context.appDataStore.edit { it[K.NIGHT] = v.name }
+    suspend fun setThemeColorPreset(v: ThemeColorPreset) =
+        context.appDataStore.edit { it[K.THEME_COLOR] = v.name }
     suspend fun setMonet(v: Boolean) = context.appDataStore.edit { it[K.MONET] = v }
     suspend fun setMotion(v: Boolean) = context.appDataStore.edit { it[K.MOTION] = v }
     suspend fun setPredictiveBack(v: Boolean) = context.appDataStore.edit { it[K.PREDICTIVE_BACK] = v }
@@ -304,6 +363,11 @@ class SettingsRepository(private val context: Context) {
     suspend fun savePracticeTab(v: Int) = context.appDataStore.edit { it[K.PRACTICE_TAB] = v }
     suspend fun setCompleteEffect(v: CompleteEffect) = context.appDataStore.edit { it[K.FX_EFFECT] = v.name }
     suspend fun setCompleteSound(v: Boolean) = context.appDataStore.edit { it[K.FX_SOUND] = v }
+    suspend fun setCompleteSoundMode(v: CompleteSound) = context.appDataStore.edit {
+        it[K.FX_SOUND_MODE] = v.name
+        it[K.FX_SOUND] = v != CompleteSound.MUTE
+    }
+    suspend fun setHeatmapSkin(v: HeatmapSkin) = context.appDataStore.edit { it[K.HEATMAP_SKIN] = v.name }
     suspend fun setFireworks(v: Boolean) = context.appDataStore.edit { it[K.FIREWORKS] = v }
     suspend fun setFireworksSound(v: Boolean) = context.appDataStore.edit { it[K.FIREWORKS_SOUND] = v }
     suspend fun setOmikujiPity(v: Int) = context.appDataStore.edit { it[K.OMI_PITY] = v }
@@ -381,13 +445,24 @@ class SettingsRepository(private val context: Context) {
         }
     }
 
-    /** 取消关联：清掉缓存的 GitHub 身份与登录 Cookie。 */
+    /** 取消关联：清掉缓存的 GitHub 身份、登录 Cookie 与设备码登录 Token。 */
     suspend fun clearGitHubProfile() = context.appDataStore.edit { p ->
         p.remove(K.GH_LOGIN)
         p.remove(K.GH_AVATAR)
         p.remove(K.GH_NAME)
         p.remove(K.GH_COOKIE)
         p.remove(K.GISCUS_COOKIE)
+        p.remove(K.GH_ACCESS_TOKEN)
+    }
+
+    /** 保存 / 清空 GitHub OAuth App 的 Client ID（设备码登录用）。 */
+    suspend fun setGithubOAuthClientId(v: String?) = context.appDataStore.edit { p ->
+        if (v.isNullOrBlank()) p.remove(K.GH_OAUTH_CLIENT_ID) else p[K.GH_OAUTH_CLIENT_ID] = v.trim()
+    }
+
+    /** 保存 / 清空设备码登录拿到的 access_token。 */
+    suspend fun saveGithubAccessToken(v: String?) = context.appDataStore.edit { p ->
+        if (v.isNullOrBlank()) p.remove(K.GH_ACCESS_TOKEN) else p[K.GH_ACCESS_TOKEN] = v
     }
 
     suspend fun setModuleOrder(order: List<HomeModule>) = context.appDataStore.edit { p ->
@@ -405,6 +480,7 @@ class SettingsRepository(private val context: Context) {
     suspend fun apply(s: Settings) = context.appDataStore.edit { p ->
         p[K.THEME] = s.themeMode.name
         p[K.NIGHT] = s.nightMode.name
+        p[K.THEME_COLOR] = s.themeColorPreset.name
         p[K.MONET] = s.monetEnabled
         p[K.MOTION] = s.motionEnabled
         p[K.PREDICTIVE_BACK] = s.predictiveBackEnabled
@@ -437,6 +513,8 @@ class SettingsRepository(private val context: Context) {
         s.githubName?.let { p[K.GH_NAME] = it }
         s.githubCookie?.let { p[K.GH_COOKIE] = it }
         s.giscusCookie?.let { p[K.GISCUS_COOKIE] = it }
+        s.githubOAuthClientId?.let { p[K.GH_OAUTH_CLIENT_ID] = it }
+        s.githubAccessToken?.let { p[K.GH_ACCESS_TOKEN] = it }
         p[K.ISLAND] = s.islandEnabled
         p[K.SHAKE_DRAW] = s.shakeToDraw
         p[K.CAT_ENABLED] = s.catEnabled
@@ -446,8 +524,10 @@ class SettingsRepository(private val context: Context) {
         p[K.PRACTICE_TAB] = s.practiceTab
         p[K.FX_EFFECT] = s.completeEffect.name
         p[K.FX_SOUND] = s.completeSound
+        p[K.FX_SOUND_MODE] = s.completeSoundMode.name
         p[K.FIREWORKS] = s.fireworks
         p[K.FIREWORKS_SOUND] = s.fireworksSound
+        p[K.HEATMAP_SKIN] = s.heatmapSkin.name
         p[K.OMI_PITY] = s.omikujiPity
         p[K.OMI_THRESH] = s.omikujiPityThreshold
         p[K.OMI_SOUND] = s.omikujiSound
@@ -472,106 +552,62 @@ data class GiscusConfig(
     val inputPosition: String = "top",
 ) {
     fun isConfigured(): Boolean = repo.isNotBlank() && repoId.isNotBlank() && categoryId.isNotBlank()
-
-    /**
-     * 注意：giscus 没有 client.html 这个页面（实测 404）。
-     * 官方 embed 入口是 https://giscus.app/client.js —— 必须自己包一个 HTML 再注入，
-     * 所以这里返回 client.js 的带参地址，由 WebView 侧用 data: 页面加载。
-     */
-    fun toClientJsUrl(): String {
-        fun enc(s: String): String = java.net.URLEncoder.encode(s, "UTF-8")
-        return buildString {
-            append("https://giscus.app/client.js?")
-            append("repo=").append(enc(repo)).append('&')
-            append("repoId=").append(enc(repoId)).append('&')
-            append("category=").append(enc(category)).append('&')
-            append("categoryId=").append(enc(categoryId)).append('&')
-            append("mapping=").append(enc(mapping)).append('&')
-            if (term.isNotBlank()) append("term=").append(enc(term)).append('&')
-            append("theme=").append(enc(theme)).append('&')
-            append("lang=").append(enc(lang)).append('&')
-            append("reactionsEnabled=").append(if (reactionsEnabled) "1" else "0").append('&')
-            append("emitMetadata=").append(if (emitMetadata) "1" else "0").append('&')
-            append("inputPosition=").append(enc(inputPosition))
-        }
-    }
-
-    /** 包一层 HTML 去加载 client.js（背景透明，铺满整个 WebView）。 */
-    fun toEmbedHtml(): String = """
-        <!DOCTYPE html>
-        <html><head>
-        <meta charset="utf-8">
-        <meta name="viewport" content="width=device-width, initial-scale=1">
-        <style>
-          html,body{margin:0;padding:0;background:transparent;}
-          .giscus{max-width:100%;}
-        </style>
-        </head><body>
-        <script src="${toClientJsUrl()}"
-          data-repo="$repo"
-          data-repo-id="$repoId"
-          data-category="$category"
-          data-category-id="$categoryId"
-          data-mapping="$mapping"
-          data-term="$term"
-          data-strict="0"
-          data-reactions-enabled="${if (reactionsEnabled) 1 else 0}"
-          data-emit-metadata="${if (emitMetadata) 1 else 0}"
-          data-input-position="$inputPosition"
-          data-theme="$theme"
-          data-lang="$lang"
-          crossorigin="anonymous"
-          async>
-        </script>
-        </body></html>
-    """.trimIndent()
 }
 
 class GiscusRepository(private val context: Context) {
 
     private object K {
-        val REPO = stringPreferencesKey("giscus_repo")
-        val REPO_ID = stringPreferencesKey("giscus_repo_id")
-        val CATEGORY = stringPreferencesKey("giscus_category")
-        val CATEGORY_ID = stringPreferencesKey("giscus_category_id")
-        val MAPPING = stringPreferencesKey("giscus_mapping")
-        val TERM = stringPreferencesKey("giscus_term")
-        val THEME = stringPreferencesKey("giscus_theme")
-        val LANG = stringPreferencesKey("giscus_lang")
-        val REACTIONS = booleanPreferencesKey("giscus_reactions")
-        val EMIT = booleanPreferencesKey("giscus_emit_metadata")
-        val INPUT = stringPreferencesKey("giscus_input_position")
+        val USE_CUSTOM = booleanPreferencesKey("giscus_use_custom")
+        val CUSTOM_REPO = stringPreferencesKey("giscus_custom_repo")
+        val CUSTOM_REPO_ID = stringPreferencesKey("giscus_custom_repo_id")
+        val CUSTOM_CATEGORY = stringPreferencesKey("giscus_custom_category")
+        val CUSTOM_CATEGORY_ID = stringPreferencesKey("giscus_custom_category_id")
+        val CUSTOM_MAPPING = stringPreferencesKey("giscus_custom_mapping")
+        val CUSTOM_TERM = stringPreferencesKey("giscus_custom_term")
+        val CUSTOM_LANG = stringPreferencesKey("giscus_custom_lang")
     }
 
-    val config: Flow<GiscusConfig> = context.appDataStore.data.map { p ->
-        // 未配置过时用内置默认（hpQc/discuss），这样开箱即可看到留言板
-        val d = GiscusConfig()
-        GiscusConfig(
-            repo = p[K.REPO] ?: d.repo,
-            repoId = p[K.REPO_ID] ?: d.repoId,
-            category = p[K.CATEGORY] ?: d.category,
-            categoryId = p[K.CATEGORY_ID] ?: d.categoryId,
-            mapping = p[K.MAPPING] ?: d.mapping,
-            term = p[K.TERM] ?: d.term,
-            theme = p[K.THEME] ?: d.theme,
-            lang = p[K.LANG] ?: d.lang,
-            reactionsEnabled = p[K.REACTIONS] ?: d.reactionsEnabled,
-            emitMetadata = p[K.EMIT] ?: d.emitMetadata,
-            inputPosition = p[K.INPUT] ?: d.inputPosition,
-        )
+    /** 是否使用自定义槽位（false = 使用内置默认 hpQc/discuss）。 */
+    val useCustom: Flow<Boolean> = context.appDataStore.data.map { p -> p[K.USE_CUSTOM] ?: false }
+
+    /** 单个自定义槽位配置（初始全部为空字符串，mapping 默认 pathname）。 */
+    val customConfig: Flow<GiscusConfig> = context.appDataStore.data.map { p -> customFrom(p) }
+
+    /** 当前生效的留言板配置：按 useCustom 返回内置默认或自定义槽位。 */
+    val activeConfig: Flow<GiscusConfig> = context.appDataStore.data.map { p ->
+        if (p[K.USE_CUSTOM] ?: false) customFrom(p) else GiscusConfig()
     }
 
-    suspend fun save(c: GiscusConfig) = context.appDataStore.edit { p ->
-        p[K.REPO] = c.repo
-        p[K.REPO_ID] = c.repoId
-        p[K.CATEGORY] = c.category
-        p[K.CATEGORY_ID] = c.categoryId
-        p[K.MAPPING] = c.mapping
-        p[K.TERM] = c.term
-        p[K.THEME] = c.theme
-        p[K.LANG] = c.lang
-        p[K.REACTIONS] = c.reactionsEnabled
-        p[K.EMIT] = c.emitMetadata
-        p[K.INPUT] = c.inputPosition
+    /** 兼容旧调用：始终表示当前生效的留言板配置。 */
+    val config: Flow<GiscusConfig> = activeConfig
+
+    private fun customFrom(p: Preferences): GiscusConfig = GiscusConfig(
+        repo = p[K.CUSTOM_REPO] ?: "",
+        repoId = p[K.CUSTOM_REPO_ID] ?: "",
+        category = p[K.CUSTOM_CATEGORY] ?: "",
+        categoryId = p[K.CUSTOM_CATEGORY_ID] ?: "",
+        mapping = p[K.CUSTOM_MAPPING] ?: "pathname",
+        term = p[K.CUSTOM_TERM] ?: "",
+        lang = p[K.CUSTOM_LANG] ?: "zh-CN",
+    )
+
+    suspend fun setUseCustom(v: Boolean) = context.appDataStore.edit { p ->
+        p[K.USE_CUSTOM] = v
+    }
+
+    suspend fun saveCustom(c: GiscusConfig) = context.appDataStore.edit { p ->
+        p[K.CUSTOM_REPO] = c.repo
+        p[K.CUSTOM_REPO_ID] = c.repoId
+        p[K.CUSTOM_CATEGORY] = c.category
+        p[K.CUSTOM_CATEGORY_ID] = c.categoryId
+        p[K.CUSTOM_MAPPING] = c.mapping.ifBlank { "pathname" }
+        p[K.CUSTOM_TERM] = c.term
+        p[K.CUSTOM_LANG] = c.lang.ifBlank { "zh-CN" }
+    }
+
+    /** 兼容旧设置页入口：保存自定义槽位并启用它。 */
+    suspend fun save(c: GiscusConfig) {
+        saveCustom(c)
+        setUseCustom(true)
     }
 }

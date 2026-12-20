@@ -13,7 +13,12 @@
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!-- 猫猫提醒保活：开机 / App 更新后自动把守护服务拉回来 -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" tools:ignore="QueryAllPackagesPermission" />
+    <!-- DSH 插件端扫码配对：运行时动态申请摄像机权限 -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
 
     <application
         android:name=".InfiniteApp"
@@ -25,7 +30,8 @@
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
-        android:theme="@style/Theme.InfiniteProgress">
+        android:theme="@style/Theme.InfiniteProgress"
+        android:usesCleartextTraffic="true">
 
         <activity
             android:name=".MainActivity"
@@ -64,11 +70,22 @@
         <service
             android:name=".util.CatWatchService"
             android:exported="false"
+            android:stopWithTask="false"
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="screen_time_reminder_overlay" />
         </service>
+        <!-- 猫猫提醒保活：开机 / 覆盖安装 / 兜底闹钟后重启守护服务 -->
+        <receiver
+            android:name=".util.CatWatchRestartReceiver"
+            android:exported="true"
+            android:enabled="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
     </application>
 
 </manifest>

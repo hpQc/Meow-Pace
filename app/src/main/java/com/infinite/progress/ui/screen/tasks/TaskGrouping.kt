@@ -51,3 +51,43 @@ fun groupActiveTasks(all: List<Task>, today: String): ActiveGroups {
 /** 改时间的落库口径：起=止视为单日（结束日 null），否则为区间（结束日=end）。 */
 fun resolveTimeRange(start: String, end: String): Pair<String, String?> =
     start to if (start == end) null else end
+
+/** 「按日期查找」的一个日期分组：同一天的任务放一组，日期倒序（最新的日期在最上面）。 */
+data class DateTaskGroup(val date: String, val tasks: List<Task>)
+
+/**
+ * 按计划日期分组（纯函数，便于单测）：日期倒序；组内沿用页面手动顺序
+ * （sort 升序，未排序时按创建时间倒序）。任务多时靠日期分组快速定位，不依赖关键字搜索。
+ */
+fun groupTasksByDate(tasks: List<Task>): List<DateTaskGroup> {
+    val order = compareBy<Task> { it.sort }.thenByDescending { it.createdAt }
+    return tasks.groupBy { it.planDate }
+        .entries
+        .sortedByDescending { it.key }
+        .map { (date, list) -> DateTaskGroup(date, list.sortedWith(order)) }
+}
+
+/**
+ * 日期速查候选：今天 / 昨天 / 近 7 天 / 本月 / 今年 / 去年（都用逻辑日 04:00 日切算出的 today）。
+ * 返回（显示的短标签, from, to）；「全部」单独走 rangeAll 开关，避免魔术字符串。
+ */
+fun dateQuickRanges(today: String): List<Triple<String, String, String>> {
+    val d = runCatching { java.time.LocalDate.parse(today) }.getOrNull() ?: return emptyList()
+    val yesterday = d.minusDays(1).toString()
+    val weekFrom = d.minusDays(6).toString()
+    val monthFrom = d.withDayOfMonth(1).toString()
+    val monthTo = d.withDayOfMonth(d.lengthOfMonth()).toString()
+    val yearFrom = d.withDayOfYear(1).toString()
+    val yearTo = d.withMonth(12).withDayOfMonth(31).toString()
+    val lastYear = d.minusYears(1)
+    val lastYearFrom = lastYear.withDayOfYear(1).toString()
+    val lastYearTo = lastYear.withMonth(12).withDayOfMonth(31).toString()
+    return listOf(
+        Triple("今天", today, today),
+        Triple("昨天", yesterday, yesterday),
+        Triple("近 7 天", weekFrom, today),
+        Triple("本月", monthFrom, monthTo),
+        Triple("今年", yearFrom, yearTo),
+        Triple("去年", lastYearFrom, lastYearTo),
+    )
+}

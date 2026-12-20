@@ -186,6 +186,26 @@ data class DailyTaskTally(
     val completed: Int = 0,
 )
 
+/** 数据页「每日任务 · 补签/编辑」：某一天是否已打卡。 */
+@Serializable
+data class DailyTaskDay(
+    val date: String = "",
+    val done: Boolean = false,
+)
+
+/** 数据页「每日任务 · 补签/编辑」：单个每日任务的可调整日期与统计。 */
+@Serializable
+data class DailyTaskEditInfo(
+    val taskId: String = "",
+    val title: String = "",
+    val startDate: String = "",
+    val settledThrough: String = "",
+    val expected: Int = 0,
+    val overdue: Int = 0,
+    val completed: Int = 0,
+    val days: List<DailyTaskDay> = emptyList(),
+)
+
 /** 番茄钟区间聚合（Rust v16 按天表，记录被裁剪后长期统计仍保留）。 */
 @Serializable
 data class PomodoroTaskShare(

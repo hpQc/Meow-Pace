@@ -3,6 +3,9 @@ package com.infinite.progress.di
 import android.content.Context
 import com.infinite.progress.data.DebugConfig
 import com.infinite.progress.data.ExportImportManager
+import com.infinite.progress.data.agent.AgentPluginAudit
+import com.infinite.progress.data.agent.AgentPluginBridge
+import com.infinite.progress.data.agent.AgentPluginStore
 import com.infinite.progress.data.GiscusRepository
 import com.infinite.progress.data.GitHubProfileRepository
 import com.infinite.progress.data.PracticeRepository
@@ -49,6 +52,12 @@ object ServiceLocator {
         private set
     lateinit var statsRepository: StatsRepository
         private set
+    lateinit var agentPluginStore: AgentPluginStore
+        private set
+    lateinit var agentPluginAudit: AgentPluginAudit
+        private set
+    lateinit var agentPluginBridge: AgentPluginBridge
+        private set
 
     /** 番茄钟控制器：App 级单例，页面销毁不影响计时（第一版 7 节 / 第二版 4.3）。 */
     @Volatile
@@ -80,6 +89,8 @@ object ServiceLocator {
                     vibrate = s.pomodoroVibrationEnabled,
                 )
             },
+            // SQLite 落盘移出主线程（记录/状态均由 persistLock 串行），主线程只做内存合并与界面刷新。
+            persistDispatcher = Dispatchers.IO,
         )
         controller.startTicker()
         pomodoro = controller
@@ -111,6 +122,9 @@ object ServiceLocator {
         top5Repository = RustTop5Repository()
         omikujiRepository = RustOmikujiRepository()
         statsRepository = StatsRepository()
+        agentPluginStore = AgentPluginStore(app)
+        agentPluginAudit = AgentPluginAudit()
+        agentPluginBridge = AgentPluginBridge(taskRepository, agentPluginAudit)
         // 番茄钟控制器延迟到数据库打开后再创建（见 ensurePomodoro / AppBootstrap）。
     }
 }

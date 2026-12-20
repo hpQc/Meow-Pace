@@ -226,6 +226,8 @@ fun SettingSliderRow(
     enabled: Boolean,
     onChange: (Float) -> Unit,
     valueDesc: String,
+    /** 松手时回调（拖动过程中 onChange 会连续触发，落库/启动服务这类重活放这里）。 */
+    onChangeFinished: (() -> Unit)? = null,
 ) {
     Column(
         Modifier
@@ -245,6 +247,7 @@ fun SettingSliderRow(
             onValueChange = onChange,
             valueRange = range,
             enabled = enabled,
+            onValueChangeFinished = { onChangeFinished?.invoke() },
         )
     }
 }

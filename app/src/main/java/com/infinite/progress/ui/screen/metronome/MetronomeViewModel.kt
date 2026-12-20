@@ -1,14 +1,19 @@
 package com.infinite.progress.ui.screen.metronome
 
+import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.infinite.progress.data.PracticeSummary
 import com.infinite.progress.data.model.DayActivity
 import com.infinite.progress.di.ServiceLocator
+import com.infinite.progress.util.DateUtils
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
@@ -26,14 +31,14 @@ data class MetronomeUiState(
     val currentSub: Int = 0,
     val summary: PracticeSummary = PracticeSummary(),
     val days: List<DayActivity> = emptyList(),
-    val year: Int = LocalDate.now().year,
+    val year: Int = DateUtils.logicalTodayDate().year,
 ) {
     val signature: String get() = "$beats/$noteValue"
 
     /** 陪伴天数：从首次练习那天算起（含当天）。 */
     val companionDays: Long
         get() = summary.firstDate?.let {
-            runCatching { ChronoUnit.DAYS.between(LocalDate.parse(it), LocalDate.now()) + 1 }.getOrNull()
+            runCatching { ChronoUnit.DAYS.between(LocalDate.parse(it), DateUtils.logicalTodayDate()) + 1 }.getOrNull()
         } ?: 0L
 
     val totalMinutes: Long get() = summary.totalSeconds / 60
@@ -55,7 +60,19 @@ class MetronomeViewModel : ViewModel() {
     private val _beat = MutableStateFlow(-1)
     val beat: StateFlow<Int> = _beat.asStateFlow()
 
+    /**
+     * 本次练习计时（秒）：单独一条流，只让控制栏里的 mm:ss 重组，
+     * 不把每秒钟的刷新扩散到圆盘 / 热力图。
+     */
+    private val _elapsedSec = MutableStateFlow(0)
+    val elapsedSec: StateFlow<Int> = _elapsedSec.asStateFlow()
+
     private var sessionStartMs: Long = 0
+    /** 当前这一段的单调时钟起点；0 表示当前没有在计时（未运行）。 */
+    private var segmentStartRealtimeMs: Long = 0
+    /** 暂停时已累计的秒数：暂停 / 继续都不会归零，只有「重置」才清空。 */
+    private var accumulatedSec: Int = 0
+    private var timerJob: Job? = null
     private var tapTimes = mutableListOf<Long>()
 
     init {
@@ -100,6 +117,11 @@ class MetronomeViewModel : ViewModel() {
         persist()
     }
 
+    /** 拖动分段调盘结束时落盘一次 BPM（拖动过程中只更新引擎，避免频繁写 DataStore）。 */
+    fun commitBpm() {
+        persist()
+    }
+
     fun setSignature(beats: Int, noteValue: Int) {
         _ui.update { it.copy(beats = beats.coerceIn(1, 16), noteValue = noteValue) }
         pushConfig()
@@ -131,7 +153,20 @@ class MetronomeViewModel : ViewModel() {
         if (_ui.value.running) pause() else play()
     }
 
-    /** 切到别的模式时调用，避免节拍器在后台一直响。 */
+    /**
+     * 叉形按钮 = 重置：停止并落盘（或按需结算本次练习时长）后把计时归 00:00，
+     * 同时清空暂停期间保留的累计秒数。
+     */
+    fun stop() {
+        if (_ui.value.running) pause()
+        accumulatedSec = 0
+        segmentStartRealtimeMs = 0
+        _elapsedSec.value = 0
+        _beat.value = -1
+        _ui.update { it.copy(running = false) }
+    }
+
+    /** 切到别的模式时调用，避免节拍器在后台一直响（只暂停，累计秒数保留）。 */
     fun stopIfRunning() {
         if (_ui.value.running) pause()
     }
@@ -139,13 +174,32 @@ class MetronomeViewModel : ViewModel() {
     private fun play() {
         pushConfig()
         engine.start(viewModelScope)
+        // 继续：在已累计的时长上接着算，不再从 0 开始
         sessionStartMs = System.currentTimeMillis()
+        segmentStartRealtimeMs = SystemClock.elapsedRealtime()
+        timerJob?.cancel()
+        timerJob = viewModelScope.launch {
+            while (isActive) {
+                delay(250)
+                val sec = accumulatedSec +
+                    ((SystemClock.elapsedRealtime() - segmentStartRealtimeMs) / 1000L).toInt()
+                if (sec != _elapsedSec.value) _elapsedSec.value = sec
+            }
+        }
         _ui.update { it.copy(running = true) }
         persist()
     }
 
     private fun pause() {
         engine.stop()
+        timerJob?.cancel()
+        timerJob = null
+        // 把当前这一段并入累计：暂停后 mm:ss 停住、不归零；再点播放从这里继续累加
+        if (segmentStartRealtimeMs != 0L) {
+            accumulatedSec += ((SystemClock.elapsedRealtime() - segmentStartRealtimeMs) / 1000L).toInt()
+            segmentStartRealtimeMs = 0
+            _elapsedSec.value = accumulatedSec
+        }
         flushSession()
         _beat.value = -1
         _ui.update { it.copy(running = false) }
@@ -171,6 +225,8 @@ class MetronomeViewModel : ViewModel() {
     fun refresh() = loadStats()
 
     override fun onCleared() {
+        timerJob?.cancel()
+        timerJob = null
         flushSession()
         engine.release()
         super.onCleared()

@@ -46,6 +46,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -85,6 +88,9 @@ fun WorkoutScreen(vm: WorkoutViewModel = viewModel()) {
     var editing by remember { mutableStateOf<Exercise?>(null) }
     var deleting by remember { mutableStateOf<Exercise?>(null) }
     var planning by remember { mutableStateOf<Exercise?>(null) }
+    var editOrigin by remember { mutableStateOf(Rect.Zero) }
+    var planOrigin by remember { mutableStateOf(Rect.Zero) }
+    var addOrigin by remember { mutableStateOf(Rect.Zero) }
 
     Box(Modifier.fillMaxSize()) {
     LazyColumn(
@@ -108,13 +114,18 @@ fun WorkoutScreen(vm: WorkoutViewModel = viewModel()) {
                 vm = vm,
                 autoActive = activeId == ex.id,
                 onComplete = { vm.completeSet(ex) },
-                onEdit = { editing = ex },
-                onPlan = { planning = ex },
+                onEdit = { bounds -> editOrigin = bounds; editing = ex },
+                onPlan = { bounds -> planOrigin = bounds; planning = ex },
                 onDelete = { deleting = ex },
             )
         }
         item(key = "add") {
-            OutlinedButton(onClick = { creating = true }, modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(
+                onClick = { creating = true },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onGloballyPositioned { addOrigin = it.boundsInRoot() },
+            ) {
                 Icon(AppIcons.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
                 Text("新增动作")
@@ -139,11 +150,11 @@ fun WorkoutScreen(vm: WorkoutViewModel = viewModel()) {
             )
         }
     }
-    }
 
     if (creating || editing != null) {
         ExerciseEditDialog(
             initial = editing,
+            origin = if (editing != null) editOrigin else addOrigin,
             onDismiss = { creating = false; editing = null },
             onSave = { e -> vm.saveExercise(e); creating = false; editing = null },
         )
@@ -167,10 +178,12 @@ fun WorkoutScreen(vm: WorkoutViewModel = viewModel()) {
         PlanDialog(
             exercise = ex,
             plans = ui.plans[ex.id].orEmpty(),
+            origin = planOrigin,
             onSave = { plan -> vm.savePlan(plan) },
             onDelete = { week -> vm.deletePlan(ex.id, week) },
             onDismiss = { planning = null },
         )
+    }
     }
 }
 
@@ -410,11 +423,12 @@ private fun ExerciseCard(
     vm: WorkoutViewModel,
     autoActive: Boolean,
     onComplete: () -> Unit,
-    onEdit: () -> Unit,
-    onPlan: () -> Unit,
+    onEdit: (Rect) -> Unit,
+    onPlan: (Rect) -> Unit,
     onDelete: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
+    var cardBounds by remember { mutableStateOf(Rect.Zero) }
     // 本周目标：有计划按计划，没有就用动作自身设定
     val (targetSets, targetReps) = effectiveTarget(exercise, plans)
     val week = currentWeek(exercise.createdAt)
@@ -425,7 +439,11 @@ private fun ExerciseCard(
     } else 0f
     val finished = effectiveDone >= targetSets
 
-    Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
+    Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = Modifier.onGloballyPositioned { cardBounds = it.boundsInRoot() },
+    ) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -443,12 +461,12 @@ private fun ExerciseCard(
                         DropdownMenuItem(
                             text = { Text("训练计划") },
                             leadingIcon = { Icon(AppIcons.Calendar, null) },
-                            onClick = { menu = false; onPlan() },
+                            onClick = { menu = false; onPlan(cardBounds) },
                         )
                         DropdownMenuItem(
                             text = { Text("编辑") },
                             leadingIcon = { Icon(AppIcons.Edit, null) },
-                            onClick = { menu = false; onEdit() },
+                            onClick = { menu = false; onEdit(cardBounds) },
                         )
                         DropdownMenuItem(
                             text = { Text("删除", color = MaterialTheme.colorScheme.error) },
@@ -524,6 +542,7 @@ private fun StatTile(label: String, value: String, unit: String, modifier: Modif
 private fun PlanDialog(
     exercise: Exercise,
     plans: List<ExercisePlan>,
+    origin: Rect = Rect.Zero,
     onSave: (ExercisePlan) -> Unit,
     onDelete: (Int) -> Unit,
     onDismiss: () -> Unit,
@@ -532,12 +551,23 @@ private fun PlanDialog(
     fun inherited(w: Int): Int =
         plans.filter { it.week <= w }.maxByOrNull { it.week }?.sets ?: exercise.sets
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("训练计划 · ${exercise.name}") },
-        text = {
+    com.infinite.progress.ui.component.ContainerTransformOverlay(
+        origin = origin,
+        onDismiss = onDismiss,
+    ) { maxHeight, close ->
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(max = maxHeight)
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text("训练计划 · ${exercise.name}", style = MaterialTheme.typography.titleLarge)
             Column(
-                Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState()),
+                Modifier
+                    .weight(1f, fill = false)
+                    .heightIn(max = maxHeight - 130.dp)
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text(
@@ -574,14 +604,17 @@ private fun PlanDialog(
                     }
                 }
             }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("完成") } },
-    )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = close) { Text("完成") }
+            }
+        }
+    }
 }
 
 @Composable
 private fun ExerciseEditDialog(
     initial: Exercise?,
+    origin: Rect = Rect.Zero,
     onDismiss: () -> Unit,
     onSave: (Exercise) -> Unit,
 ) {
@@ -592,57 +625,66 @@ private fun ExerciseEditDialog(
     var work by remember { mutableStateOf(initial?.workSec ?: 45) }
     var everyOther by remember { mutableStateOf(initial?.everyOtherDay ?: false) }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(if (initial == null) "新增动作" else "编辑动作") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("动作名称（必填）") },
-                    singleLine = true,
-                )
-                StepperRow("每天组数", sets, 1..30) { sets = it }
-                StepperRow("每组个数", reps, 1..200) { reps = it }
-                StepperRow("每组时长（秒）", work, 5..300, step = 5) { work = it }
-                StepperRow("组间休息（秒）", rest, 0..600, step = 10) { rest = it }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("隔天做")
-                        Text(
-                            "做完一天，次日算完成（只算完成今日，不累加组数/次数）",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Switch(checked = everyOther, onCheckedChange = { everyOther = it })
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = name.isNotBlank(),
-                onClick = {
-                    onSave(
-                        (initial ?: Exercise(
-                            id = UUID.randomUUID().toString(),
-                            name = "",
-                            createdAt = System.currentTimeMillis(),
-                        )).copy(
-                            name = name.trim(),
-                            reps = reps,
-                            sets = sets,
-                            restSec = rest,
-                            workSec = work,
-                            everyOtherDay = everyOther,
-                        ),
+    com.infinite.progress.ui.component.ContainerTransformOverlay(
+        origin = origin,
+        onDismiss = onDismiss,
+    ) { maxHeight, close ->
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(max = maxHeight)
+                .verticalScroll(rememberScrollState())
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(if (initial == null) "新增动作" else "编辑动作", style = MaterialTheme.typography.titleLarge)
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                label = { Text("动作名称（必填）") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            StepperRow("每天组数", sets, 1..30) { sets = it }
+            StepperRow("每组个数", reps, 1..200) { reps = it }
+            StepperRow("每组时长（秒）", work, 5..300, step = 5) { work = it }
+            StepperRow("组间休息（秒）", rest, 0..600, step = 10) { rest = it }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("隔天做")
+                    Text(
+                        "做完一天，次日算完成（只算完成今日，不累加组数/次数）",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                },
-            ) { Text("保存") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
-    )
+                }
+                Switch(checked = everyOther, onCheckedChange = { everyOther = it })
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = close) { Text("取消") }
+                Spacer(Modifier.width(8.dp))
+                TextButton(
+                    enabled = name.isNotBlank(),
+                    onClick = {
+                        onSave(
+                            (initial ?: Exercise(
+                                id = UUID.randomUUID().toString(),
+                                name = "",
+                                createdAt = System.currentTimeMillis(),
+                            )).copy(
+                                name = name.trim(),
+                                reps = reps,
+                                sets = sets,
+                                restSec = rest,
+                                workSec = work,
+                                everyOtherDay = everyOther,
+                            ),
+                        )
+                    },
+                ) { Text("保存") }
+            }
+        }
+    }
 }
 
 @Composable

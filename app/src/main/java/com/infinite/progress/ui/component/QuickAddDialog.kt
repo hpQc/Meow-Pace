@@ -2,11 +2,14 @@ package com.infinite.progress.ui.component
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -17,6 +20,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.unit.dp
 import com.infinite.progress.util.ParsedTask
 import com.infinite.progress.util.TaskTextParser
@@ -28,58 +32,63 @@ import com.infinite.progress.util.TaskTextParser
  */
 @Composable
 fun QuickAddDialog(
+    origin: Rect = Rect.Zero,
     onDismiss: () -> Unit,
     onCreate: (List<ParsedTask>) -> Unit,
 ) {
     var text by remember { mutableStateOf("") }
     val parsed = remember(text) { if (text.isBlank()) emptyList() else TaskTextParser.parse(text) }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("文本加任务") },
-        text = {
-            Column(
-                Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                OutlinedTextField(
-                    value = text,
-                    onValueChange = { text = it },
-                    label = { Text("粘贴清单 / Markdown，自动拆成任务") },
-                    minLines = 3,
-                    maxLines = 8,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                if (parsed.isNotEmpty()) {
-                    Column(
-                        Modifier.fillMaxWidth().heightIn(max = 180.dp).verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
+    ContainerTransformOverlay(origin = origin, onDismiss = onDismiss) { maxHeight, close ->
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(max = maxHeight)
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text("文本加任务", style = MaterialTheme.typography.titleLarge)
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it },
+                label = { Text("粘贴清单 / Markdown，自动拆成任务") },
+                minLines = 3,
+                maxLines = 8,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (parsed.isNotEmpty()) {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 180.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        "将添加 ${parsed.size} 条",
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    parsed.take(8).forEach { p ->
                         Text(
-                            "将添加 ${parsed.size} 条",
-                            style = MaterialTheme.typography.titleSmall,
+                            "· ${p.title}（${p.planDate}）",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        parsed.take(8).forEach { p ->
-                            Text(
-                                "· ${p.title}（${p.planDate}）",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        if (parsed.size > 8) {
-                            Text(
-                                "… 还有 ${parsed.size - 8} 条",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+                    }
+                    if (parsed.size > 8) {
+                        Text(
+                            "… 还有 ${parsed.size - 8} 条",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
             }
-        },
-        confirmButton = {
-            TextButton(enabled = parsed.isNotEmpty(), onClick = { onCreate(parsed) }) { Text("添加") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
-    )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = close) { Text("取消") }
+                Spacer(Modifier.width(8.dp))
+                TextButton(enabled = parsed.isNotEmpty(), onClick = { onCreate(parsed) }) { Text("添加") }
+            }
+        }
+    }
 }

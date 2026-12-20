@@ -41,11 +41,12 @@ private data class MoreEntry(
 )
 
 private val MoreEntries = listOf(
-    MoreEntry("omikuji", "每日抽签", "摇一摇竹筒，看看今天的签", AppIcons.Star, Routes.OMIKUJI),
+    MoreEntry("omikuji", "每日抽签", "摇一摇竹筒，看看今天的签", AppIcons.Omikuji, Routes.OMIKUJI),
     MoreEntry("settings", "设置", "外观、动效、数据与缓存", AppIcons.Settings, Routes.SETTINGS),
-    MoreEntry("data", "数据", "看看现在存了些什么", AppIcons.Checklist, Routes.DATA),
-    MoreEntry("pomodoro", "番茄闹钟", "专注计时与休息节奏", AppIcons.Bolt, Routes.POMODORO),
-    MoreEntry("cat", "猫猫提醒", "屏幕使用时长管控", AppIcons.Star, Routes.CAT_REMIND),
+    MoreEntry("data", "数据", "看看现在存了些什么", AppIcons.Database, Routes.DATA),
+    MoreEntry("pomodoro", "番茄闹钟", "专注计时与休息节奏", AppIcons.Timer, Routes.POMODORO),
+    MoreEntry("cat", "猫猫提醒", "屏幕使用时长管控", AppIcons.CatFace, Routes.CAT_REMIND),
+    MoreEntry("agent_plugins", "Agent 插件", "DSH 局域网联动与权限开关", AppIcons.Bolt, Routes.AGENT_PLUGINS),
     MoreEntry("giscus", "GitHub 留言板", "讨论与留言", AppIcons.Message, Routes.GISCUS),
     MoreEntry("about", "关于", "版本与开发进度", AppIcons.Info, Routes.ABOUT),
 )

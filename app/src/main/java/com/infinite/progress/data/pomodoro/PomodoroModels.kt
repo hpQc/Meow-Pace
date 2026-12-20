@@ -91,6 +91,11 @@ data class PomodoroState(
     val records: List<StoredRecord> = emptyList(),
     /** 拆分只存在于番茄钟内部，不进全局任务列表；重启从这里恢复。 */
     val split: StoredSplit? = null,
+    /**
+     * 当前轮次所属的「逻辑日」编号（以当地 04:00 为日界，见 PomodoroTimer.cycleEpochDay）。
+     * 0 表示旧版本/首次运行尚未记录，加载时以当时时刻作为基准、不做回溯清零。
+     */
+    val cycleResetDay: Long = 0L,
 )
 
 private fun phaseOf(raw: String?): PomodoroPhase =

@@ -7,11 +7,14 @@ import com.infinite.progress.data.model.DayActivity
 import com.infinite.progress.data.model.StatsOverview
 import com.infinite.progress.data.model.Task
 import com.infinite.progress.data.model.TaskStatus
+import com.infinite.progress.data.DebugConfig
 import com.infinite.progress.data.GitHubProfile
 import com.infinite.progress.data.HomeModule
 import com.infinite.progress.data.Updater
 import com.infinite.progress.data.parseModuleOrder
 import com.infinite.progress.di.ServiceLocator
+import com.infinite.progress.ui.screen.celebrateIfTodayAllDone
+import com.infinite.progress.ui.screen.createParsedTasks
 import com.infinite.progress.util.DateUtils
 import com.infinite.progress.util.ParsedTask
 import com.infinite.progress.util.span
@@ -24,7 +27,6 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
-import java.time.LocalDate
 
 data class HomeModules(
     val overview: Boolean,
@@ -49,7 +51,7 @@ data class HomeUiState(
     val practiceDays: List<DayActivity> = emptyList(),
     /** 运动打卡热力图数据，首页叠层切换用。 */
     val workoutDays: List<DayActivity> = emptyList(),
-    val heatmapYear: Int = LocalDate.now().year,
+    val heatmapYear: Int = DateUtils.logicalTodayDate().year,
     val modules: HomeModules = HomeModules(true, true, true),
     /** 有新版本时显示在「今日工作台」上的版本号；null = 不显示 NEW。 */
     val newVersionAvailable: String? = null,
@@ -85,10 +87,11 @@ class HomeViewModel : ViewModel() {
                 val today = DateUtils.today()
                 val activeToday = all.filter { it.status == TaskStatus.ACTIVE && it.planDate == today }
                 val pending = activeToday.filterNot { it.daily && it.lastDoneDate == today }
-                // 每日任务的「今天已完成」现在是一条永久已完成快照（status=COMPLETED, planDate=今天），
-                // 直接由下面 completedToday 命中，不用再把 lastDoneDate==今天 的每日任务重复加进来。
+                // 每日任务今天已打卡（lastDoneDate=今天，仍 ACTIVE）计入今日已完成；
+                // v18 起不再生成「已完成」快照行，这里同时兼容旧快照数据。
                 val completedToday = all.filter {
-                    it.status == TaskStatus.COMPLETED && it.planDate == today
+                    (it.status == TaskStatus.COMPLETED && it.planDate == today) ||
+                        (it.status == TaskStatus.ACTIVE && it.daily && it.lastDoneDate == today)
                 }
                 // 与打卡页一致的手动顺序：sort 升序，退回创建时间倒序
                 val manualOrder = compareBy<Task> { it.sort }.thenByDescending { it.createdAt }
@@ -100,7 +103,10 @@ class HomeViewModel : ViewModel() {
                         order = parseModuleOrder(s.homeModuleOrder),
                         waterfall = s.taskWaterfall,
                         // 只显示「今天」检测到的新版本；跨天旧值自动作废
-                        newVersion = if (s.updateCheckDate == today) s.newVersionAvailable else null,
+                        // 调试模拟的 9.9.9 在调试模式关闭后也视为无更新
+                        newVersion = if (s.updateCheckDate == today) {
+                            s.newVersionAvailable?.takeUnless { it == "9.9.9" && !DebugConfig.enabled }
+                        } else null,
                     ),
                     pending.sortedWith(manualOrder) to completedToday.sortedWith(manualOrder),
                     all.filter { it.status == TaskStatus.ARCHIVED }.take(5) to
@@ -196,17 +202,7 @@ class HomeViewModel : ViewModel() {
     fun complete(id: String) = viewModelScope.launch {
         repo.complete(id)
         loadStats()
-        maybeCelebrate()
-    }
-
-    private suspend fun maybeCelebrate() {
-        val s = runCatching { settingsRepo.snapshot() }.getOrNull() ?: return
-        if (!s.fireworks) return
-        val o = runCatching { repo.statsOverview() }.getOrNull() ?: return
-        if (o.todayCompleted > 0 && o.plannedToday == 0) {
-            if (s.fireworksSound) com.infinite.progress.ui.component.FxSound.firework()
-            com.infinite.progress.ui.component.CompletionFxBus.triggerFireworks()
-        }
+        celebrateIfTodayAllDone(repo, settingsRepo)
     }
 
     fun uncomplete(id: String) = viewModelScope.launch {
@@ -244,18 +240,7 @@ class HomeViewModel : ViewModel() {
 
     /** 语音/文本解析出来的批量建任务。 */
     fun createTasks(items: List<ParsedTask>) = viewModelScope.launch {
-        val now = System.currentTimeMillis()
-        items.forEach { p ->
-            repo.create(
-                Task(
-                    id = java.util.UUID.randomUUID().toString(),
-                    title = p.title,
-                    planDate = p.planDate,
-                    priority = p.priority,
-                    createdAt = now,
-                ),
-            )
-        }
+        createParsedTasks(repo, items)
         loadStats()
     }
 }

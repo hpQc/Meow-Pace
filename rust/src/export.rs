@@ -190,6 +190,60 @@ pub fn dump_all_json(conn: &Connection) -> rusqlite::Result<String> {
         }
     }
 
+    // v17：主页框架面板（SOP 模板 / 每日打卡记录 / PEST·SWOT·4P 状态）
+    let mut framework_state = Vec::new();
+    {
+        let mut st = conn.prepare("SELECT key, value FROM framework_state ORDER BY key")?;
+        let rows = st.query_map([], |r| {
+            Ok(serde_json::json!({
+                "key": r.get::<_, String>(0)?,
+                "value": r.get::<_, String>(1)?,
+            }))
+        })?;
+        for row in rows {
+            framework_state.push(row?);
+        }
+    }
+
+    let mut sop_items = Vec::new();
+    {
+        let mut st = conn.prepare(
+            "SELECT id, title, steps_json, daily_mode, sort, created_at FROM sop_item ORDER BY sort, created_at",
+        )?;
+        let rows = st.query_map([], |r| {
+            Ok(serde_json::json!({
+                "id": r.get::<_, String>(0)?,
+                "title": r.get::<_, String>(1)?,
+                "stepsJson": r.get::<_, String>(2)?,
+                "dailyMode": r.get::<_, i64>(3)? != 0,
+                "sort": r.get::<_, i64>(4)?,
+                "createdAt": r.get::<_, i64>(5)?,
+            }))
+        })?;
+        for row in rows {
+            sop_items.push(row?);
+        }
+    }
+
+    let mut sop_logs = Vec::new();
+    {
+        let mut st = conn.prepare(
+            "SELECT date, sop_id, done_steps_json, completed, at FROM sop_log ORDER BY date, sop_id",
+        )?;
+        let rows = st.query_map([], |r| {
+            Ok(serde_json::json!({
+                "date": r.get::<_, String>(0)?,
+                "sopId": r.get::<_, String>(1)?,
+                "doneStepsJson": r.get::<_, String>(2)?,
+                "completed": r.get::<_, i64>(3)? != 0,
+                "at": r.get::<_, i64>(4)?,
+            }))
+        })?;
+        for row in rows {
+            sop_logs.push(row?);
+        }
+    }
+
     let out = serde_json::json!({
         "schemaVersion": CURRENT_SCHEMA,
         "exportedAt": now_millis(),
@@ -199,6 +253,9 @@ pub fn dump_all_json(conn: &Connection) -> rusqlite::Result<String> {
         "practice": practice,
         "workoutLog": workout_log,
         "exercises": exercises,
+        "frameworkState": framework_state,
+        "sopItems": sop_items,
+        "sopLogs": sop_logs,
     });
     Ok(out.to_string())
 }
@@ -260,6 +317,11 @@ pub fn import(conn: &Connection, in_path: &str, scratch_dir: &str) -> Result<(),
     let tables = [
         "task", "checkin", "task_log", "practice", "exercise", "workout_log", "top5_event",
         "exercise_plan", "omikuji_draw", "workout_rest", "pomodoro_state", "pomodoro_record",
+        // v13/v14 每日任务累计统计 + v16 番茄钟按天聚合表：老备份没有这些表时由
+        // `!table_exists(conn, "src", t)` 自动跳过，不影响旧包导入。
+        "daily_task_tally", "daily_tally", "pomodoro_daily", "pomodoro_task_daily",
+        // v17 主页框架面板（SOP / PEST·SWOT / 4P）；旧备份缺表自动跳过。
+        "framework_state", "sop_item", "sop_log",
     ];
     let result = (|| -> Result<(), String> {
         conn.execute_batch("BEGIN;").map_err(|e| format!("begin: {e}"))?;

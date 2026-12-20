@@ -1,5 +1,6 @@
 package com.infinite.progress.data
 
+import android.util.Log
 import com.infinite.progress.data.model.DayActivity
 import com.infinite.progress.data.model.DailyTaskTally
 import com.infinite.progress.data.model.Page
@@ -20,6 +21,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+
+private const val TAG = "RustTaskRepository"
 
 /**
  * 统一写入口（01 §7）：首页快捷打卡与打卡页 CRUD 全部走此接口，禁止各页各写一套。
@@ -50,6 +53,8 @@ interface TaskRepository {
     suspend fun heatmap(year: Int): List<DayActivity>
     /** 每日必做任务滚到今天（每次读取前调用，跨天自动出现）。 */
     suspend fun rollDaily()
+    /** 直接确保并返回最新全量任务列表（供冷启动后尚未订阅 allTasks 的调用方使用）。 */
+    suspend fun allTasksNow(): List<Task> = allTasks.value
     fun refresh()
 }
 
@@ -81,12 +86,14 @@ class RustTaskRepository(
                     json.encodeToString(TaskQuery.serializer(), TaskQuery(limit = 1000)),
                 ),
             )
-        }.getOrNull()
+        }.onFailure { Log.w(TAG, "reload queryTasks failed", it) }.getOrNull()
         _all.value = page?.items ?: emptyList()
     }
 
     private suspend fun mutate(block: () -> Unit) {
-        withContext(Dispatchers.IO) { runCatching { block() } }
+        withContext(Dispatchers.IO) {
+            runCatching { block() }.onFailure { Log.w(TAG, "mutate failed", it) }
+        }
         reload()
     }
 
@@ -107,7 +114,7 @@ class RustTaskRepository(
             val t = byId[id] ?: return@forEachIndexed
             runCatching {
                 NativeBridge.upsertTask(json.encodeToString(Task.serializer(), t.copy(sort = index.toLong())))
-            }
+            }.onFailure { Log.w(TAG, "reorder upsertTask($id) failed", it) }
         }
         reload()
     }
@@ -117,6 +124,7 @@ class RustTaskRepository(
     override suspend fun statsOverview(): StatsOverview = withContext(Dispatchers.IO) {
         if (!NativeBridge.available) return@withContext StatsOverview()
         runCatching { json.decodeFromString<StatsOverview>(NativeBridge.statsOverview(DateUtils.nowMillis())) }
+            .onFailure { Log.w(TAG, "statsOverview failed", it) }
             .getOrDefault(StatsOverview())
     }
 
@@ -127,13 +135,21 @@ class RustTaskRepository(
                 json.decodeFromString<List<DailyTaskTally>>(
                     NativeBridge.dailyTally(DateUtils.nowMillis()),
                 )
-            }.getOrDefault(emptyList())
+            }.onFailure { Log.w(TAG, "dailyTally failed", it) }.getOrDefault(emptyList())
         }
 
     override suspend fun heatmap(year: Int): List<DayActivity> = withContext(Dispatchers.IO) {
         if (!NativeBridge.available) return@withContext emptyList()
         runCatching { json.decodeFromString<List<DayActivity>>(NativeBridge.heatmapBuckets(year)) }
+            .onFailure { Log.w(TAG, "heatmap($year) failed", it) }
             .getOrDefault(emptyList())
+    }
+
+    override suspend fun allTasksNow(): List<Task> {
+        if (_all.value.isEmpty() && NativeBridge.available) {
+            reload()
+        }
+        return _all.value
     }
 
     override fun refresh() {
@@ -147,6 +163,7 @@ class RustTaskRepository(
         withContext(Dispatchers.IO) {
             if (!NativeBridge.available) return@withContext
             runCatching { NativeBridge.rollDailyForward(today) }
+                .onFailure { Log.w(TAG, "rollDailyForward($today) failed", it) }
         }
         lastRollDate = today
         reload()

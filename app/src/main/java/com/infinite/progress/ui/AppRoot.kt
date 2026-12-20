@@ -12,6 +12,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -26,7 +27,12 @@ import com.infinite.progress.di.ServiceLocator
 import com.infinite.progress.ui.component.CompleteFxConfig
 import com.infinite.progress.ui.component.CompletionFxBus
 import com.infinite.progress.ui.component.FireworksOverlay
+import com.infinite.progress.ui.component.FxSound
 import com.infinite.progress.ui.component.LocalCompleteFx
+import com.infinite.progress.ui.component.TaskActionOverlayHost
+import com.infinite.progress.ui.component.TaskDetailOverlayHost
+import com.infinite.progress.ui.screen.settings.LanShareOverlayHost
+import com.infinite.progress.data.CompleteSound
 import com.infinite.progress.ui.nav.ProvideWidthClass
 import com.infinite.progress.ui.nav.rememberMotionEnabled
 import com.infinite.progress.ui.theme.AppTheme
@@ -54,7 +60,12 @@ fun AppRoot() {
 
     val motion = rememberMotionEnabled(s.motionEnabled)
 
-    AppTheme(themeMode = s.themeMode, nightMode = s.nightMode, monetEnabled = s.monetEnabled) {
+    AppTheme(
+        themeMode = s.themeMode,
+        nightMode = s.nightMode,
+        monetEnabled = s.monetEnabled,
+        colorPreset = s.themeColorPreset,
+    ) {
         CompositionLocalProvider(
             LocalMotionEnabled provides motion,
             // 顶层页面标题等直接写在 Box 里的文字，默认取 LocalContentColor；
@@ -62,16 +73,25 @@ fun AppRoot() {
             LocalContentColor provides MaterialTheme.colorScheme.onSurface,
             LocalCompleteFx provides CompleteFxConfig(
                 effect = s.completeEffect,
-                soundEnabled = s.completeSound,
+                soundEnabled = s.completeSoundMode != CompleteSound.MUTE,
+                soundMode = s.completeSoundMode,
                 fireworks = s.fireworks,
                 fireworksSound = s.fireworksSound,
             ),
         ) {
+            // 把当前完成音效模式同步给全局 FxSound，各处 `FxSound.complete()` 即按所选播放/静音。
+            SideEffect { FxSound.mode = s.completeSoundMode }
             ProvideWidthClass {
                 // 统一铺一层主题底色：预测式返回揭示上一页时，透明根容器会露出系统窗口底色，
                 // 看起来像「有些页面颜色没加载」。这里保证所有页面背后永远是主题色。
                 Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
                     AppNavHost(nav)
+                    // 任务详情浮层：浮在当前页面之上的小卡片（不走二级页），从被点任务卡位置展开/收起。
+                    TaskDetailOverlayHost()
+                    // 「文本加任务 / 新建·编辑任务」的容器变换浮层（全局挂载）。
+                    TaskActionOverlayHost()
+                    // 局域网分享 / 接收的容器变换浮层（全局挂载）。
+                    LanShareOverlayHost()
                     val fwKey by CompletionFxBus.fireworks
                     FireworksOverlay(fwKey)
                     // debug 顶部提示：只要 debug 模式开启就常驻；切到测试数据库时额外标注，避免误操作真实数据。

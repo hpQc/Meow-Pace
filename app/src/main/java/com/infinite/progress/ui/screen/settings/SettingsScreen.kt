@@ -11,24 +11,30 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.background
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.foundation.lazy.items
-import com.infinite.progress.util.CatOverlayController
 import com.infinite.progress.util.CatUsage
 import com.infinite.progress.util.InstalledApp
 import androidx.compose.material3.FilterChip
@@ -57,8 +63,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
@@ -74,10 +85,15 @@ import com.infinite.progress.data.GiscusConfig
 import com.infinite.progress.data.DebugConfig
 import com.infinite.progress.data.HomeModule
 import com.infinite.progress.data.CompleteEffect
+import com.infinite.progress.data.CompleteSound
+import com.infinite.progress.data.HeatmapSkin
 import com.infinite.progress.data.NightMode
 import com.infinite.progress.data.Settings
+import com.infinite.progress.data.ThemeColorPreset
 import com.infinite.progress.data.ThemeMode
 import com.infinite.progress.data.parseModuleOrder
+import com.infinite.progress.ui.component.CatPermissionRow
+import com.infinite.progress.ui.component.FxSound
 import com.infinite.progress.ui.component.SettingSliderRow
 import com.infinite.progress.ui.component.SettingSwitchRow
 import com.infinite.progress.ui.component.SettingsGroup
@@ -92,7 +108,8 @@ import kotlin.math.roundToInt
 @Composable
 fun SettingsScreen(onBack: () -> Unit, vm: SettingsViewModel = viewModel()) {
     val s by vm.settings.collectAsStateWithLifecycle()
-    val giscus by vm.giscus.collectAsStateWithLifecycle()
+    val giscusUseCustom by vm.giscusUseCustom.collectAsStateWithLifecycle()
+    val giscusCustom by vm.giscusCustomConfig.collectAsStateWithLifecycle()
     val message by vm.message.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(message) {
@@ -115,7 +132,11 @@ fun SettingsScreen(onBack: () -> Unit, vm: SettingsViewModel = viewModel()) {
 
     var showClearConfirm by remember { mutableStateOf(false) }
     var showGiscus by remember { mutableStateOf(false) }
+    var giscusOrigin by remember { mutableStateOf(Rect.Zero) }
+    var shareBounds by remember { mutableStateOf(Rect.Zero) }
+    var receiveBounds by remember { mutableStateOf(Rect.Zero) }
 
+    Box(Modifier.fillMaxSize()) {
     Scaffold(
         topBar = {
             TopAppBar(
@@ -145,7 +166,7 @@ fun SettingsScreen(onBack: () -> Unit, vm: SettingsViewModel = viewModel()) {
                 SettingsGroup("系统") {
                     SettingSwitchRow(
                         label = "灵动岛常驻",
-                        subtitle = "尽力适配澎湃OS 焦点通知/超级岛；但第三方应用需系统白名单授权，未授权时只会是普通常驻通知（不会上岛）",
+                        subtitle = "适配澎湃 OS 焦点通知；未获白名单时显示普通通知",
                         checked = s.islandEnabled,
                         onChange = { on ->
                             if (!on) {
@@ -159,14 +180,14 @@ fun SettingsScreen(onBack: () -> Unit, vm: SettingsViewModel = viewModel()) {
                     )
                     SettingSwitchRow(
                         label = "摇一摇抽签",
-                        subtitle = "在「每日抽签」页摇一摇手机即可抽签（注意别甩飞手机）",
+                        subtitle = "在「每日抽签」页摇一摇抽签",
                         checked = s.shakeToDraw,
                         onChange = vm::setShakeToDraw,
                     )
                 }
             }
+            item { PermissionsAndLimitsGroup() }
             item { GitHubAccountGroup(s, vm) }
-            item { CatGroup() }
             item { HomeModuleGroup(s, vm) }
             item {
                 SettingsGroup("数据") {
@@ -176,22 +197,60 @@ fun SettingsScreen(onBack: () -> Unit, vm: SettingsViewModel = viewModel()) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(vertical = 8.dp),
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = {
-                            exportLauncher.launch("interstellar-backup-${System.currentTimeMillis()}.zip")
-                        }) { Text("导出数据") }
-                        OutlinedButton(onClick = {
-                            importLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
-                        }) { Text("导入数据") }
-                        TextButton(onClick = { showClearConfirm = true }) {
-                            Text("清空数据", color = MaterialTheme.colorScheme.error)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                exportLauncher.launch("interstellar-backup-${System.currentTimeMillis()}.zip")
+                            },
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
+                        ) { Text("导出数据", maxLines = 1, softWrap = false) }
+                        OutlinedButton(
+                            onClick = {
+                                importLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
+                            },
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
+                        ) { Text("导入数据", maxLines = 1, softWrap = false) }
+                        TextButton(
+                            onClick = { showClearConfirm = true },
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
+                        ) {
+                            Text("清空数据", color = MaterialTheme.colorScheme.error, maxLines = 1, softWrap = false)
                         }
                     }
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = { LanShareOverlayBus.openShare(shareBounds) },
+                            modifier = Modifier.weight(1f).onGloballyPositioned { shareBounds = it.boundsInRoot() },
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
+                        ) { Text("局域网分享", maxLines = 1, softWrap = false) }
+                        OutlinedButton(
+                            onClick = {
+                                LanShareOverlayBus.openReceive(receiveBounds) {
+                                    vm.afterLanImport()
+                                    vm.showMessage("局域网导入成功，数据已刷新")
+                                }
+                            },
+                            modifier = Modifier.weight(1f).onGloballyPositioned { receiveBounds = it.boundsInRoot() },
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
+                        ) { Text("局域网接收", maxLines = 1, softWrap = false) }
+                    }
+                    Text(
+                        "同一 Wi-Fi 下两台手机互传备份：分享方出示二维码，接收方扫码或输入 IP:端口 + 6 位配对码",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 8.dp),
+                    )
                 }
             }
             item { CacheGroup(s, vm) }
-            item { DebugGroup(vm) }
-            item { AboutGroup(vm.versionName) { showGiscus = true } }
+            item { DebugGroup(s, vm) }
+            item { AboutGroup(vm.versionName) { rect -> giscusOrigin = rect; showGiscus = true } }
         }
     }
 
@@ -211,10 +270,16 @@ fun SettingsScreen(onBack: () -> Unit, vm: SettingsViewModel = viewModel()) {
 
     if (showGiscus) {
         GiscusConfigDialog(
-            current = giscus ?: GiscusConfig(),
+            useCustom = giscusUseCustom,
+            custom = giscusCustom,
+            clientId = s.githubOAuthClientId.orEmpty(),
+            origin = giscusOrigin,
             onDismiss = { showGiscus = false },
-            onSave = { cfg -> vm.saveGiscus(cfg); showGiscus = false },
+            onSelectSlot = vm::setGiscusUseCustom,
+            onSaveCustom = vm::saveGiscusCustom,
+            onSaveClientId = { vm.setGithubOAuthClientId(it.ifBlank { null }) },
         )
+    }
     }
 }
 
@@ -222,6 +287,7 @@ fun SettingsScreen(onBack: () -> Unit, vm: SettingsViewModel = viewModel()) {
 @Composable
 private fun AppearanceGroup(s: Settings, vm: SettingsViewModel) {
     val canMonet = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val monetActive = canMonet && s.monetEnabled && s.themeMode != ThemeMode.DARK_BLACK
     SettingsGroup("外观") {
         Text(
             "主题",
@@ -260,6 +326,51 @@ private fun AppearanceGroup(s: Settings, vm: SettingsViewModel) {
                 else -> null
             },
         )
+        Text(
+            "主题配色",
+            style = MaterialTheme.typography.bodyLarge,
+            modifier = Modifier.padding(top = 12.dp),
+        )
+        Text(
+            if (monetActive) "已启用莫奈取色，主题配色暂不生效"
+            else "未启用莫奈取色时，用所选配色生成日间 / 夜间主题",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(bottom = 6.dp),
+        )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ThemeColorPreset.entries.forEach { preset ->
+                FilterChip(
+                    selected = s.themeColorPreset == preset,
+                    onClick = { vm.setThemeColorPreset(preset) },
+                    enabled = !monetActive,
+                    leadingIcon = {
+                        Box(Modifier.size(10.dp).clip(CircleShape).background(Color(preset.seed)))
+                    },
+                    label = { Text(preset.label) },
+                )
+            }
+        }
+        Text(
+            "热力图皮肤",
+            style = MaterialTheme.typography.bodyLarge,
+            modifier = Modifier.padding(top = 12.dp),
+        )
+        Text(
+            "默认按整年格子；可可萝签到纸为月历样式，完成当天会盖一枚小印章",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(bottom = 6.dp),
+        )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            HeatmapSkin.entries.forEach { skin ->
+                FilterChip(
+                    selected = s.heatmapSkin == skin,
+                    onClick = { vm.setHeatmapSkin(skin) },
+                    label = { Text(skin.label) },
+                )
+            }
+        }
     }
 }
 
@@ -285,9 +396,27 @@ private fun CompleteFxGroup(s: Settings, vm: SettingsViewModel) {
         SettingSwitchRow(
             label = "完成音效",
             subtitle = "程序化合成的短音（不是系统提示音）",
-            checked = s.completeSound,
-            onChange = vm::setCompleteSound,
+            checked = s.completeSoundMode != CompleteSound.MUTE,
+            onChange = { on -> vm.setCompleteSoundMode(if (on) CompleteSound.DEFAULT else CompleteSound.MUTE) },
         )
+        Text(
+            "音效风格（与热力图皮肤独立）",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 8.dp),
+        )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            CompleteSound.entries.forEach { mode ->
+                FilterChip(
+                    selected = s.completeSoundMode == mode,
+                    onClick = {
+                        vm.setCompleteSoundMode(mode)
+                        FxSound.preview(mode)
+                    },
+                    label = { Text(mode.label) },
+                )
+            }
+        }
         SettingSwitchRow(
             label = "完成烟花",
             subtitle = "今日任务全部完成时放一场烟花",
@@ -315,7 +444,7 @@ private fun HomeModuleGroup(s: Settings, vm: SettingsViewModel) {
 
     SettingsGroup("首页模块") {
         Text(
-            "「今日工作台」固定最上；下面三项长按拖动排序，取消勾选可隐藏（不删数据），至少留 1 个喵",
+            "今日工作台固定置顶；长按拖动排序，取消勾选可隐藏",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(vertical = 8.dp),
@@ -372,7 +501,7 @@ private fun HomeModuleGroup(s: Settings, vm: SettingsViewModel) {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(
-                        AppIcons.More,
+                        AppIcons.DragHandle,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(end = 12.dp).size(18.dp),
@@ -390,7 +519,7 @@ private fun GitHubAccountGroup(s: Settings, vm: SettingsViewModel) {
     SettingsGroup("GitHub 账号") {
         if (s.githubLogin.isNullOrBlank()) {
             Text(
-                "还没关联喵，在首页点「关联 GitHub」填登录名就能显示头像",
+                "未关联，可在首页点「关联 GitHub」绑定",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(vertical = 8.dp),
@@ -412,7 +541,7 @@ private fun GitHubAccountGroup(s: Settings, vm: SettingsViewModel) {
 @Composable
 private fun CacheGroup(s: Settings, vm: SettingsViewModel) {
     val context = LocalContext.current
-    SettingsGroup("图片缓存") {
+    SettingsGroup("缓存") {
         SettingSliderRow(
             label = "缓存大小",
             value = s.imageCacheMaxMb.toFloat(),
@@ -440,75 +569,120 @@ private fun CacheGroup(s: Settings, vm: SettingsViewModel) {
 }
 
 @Composable
-private fun CatGroup() {
+private fun PermissionsAndLimitsGroup() {
     val context = LocalContext.current
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    var hasNotif by remember { mutableStateOf(CatUsage.hasNotificationPermission(context)) }
     var hasUsage by remember { mutableStateOf(CatUsage.hasUsageAccess(context)) }
     var hasOverlay by remember { mutableStateOf(CatUsage.canDrawOverlay(context)) }
+    var ignoreBattery by remember { mutableStateOf(CatUsage.isIgnoringBatteryOptimizations(context)) }
+
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                hasNotif = CatUsage.hasNotificationPermission(context)
+                hasUsage = CatUsage.hasUsageAccess(context)
+                hasOverlay = CatUsage.canDrawOverlay(context)
+                ignoreBattery = CatUsage.isIgnoringBatteryOptimizations(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val notifSettingsLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { hasNotif = CatUsage.hasNotificationPermission(context) }
+    val notifLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        hasNotif = granted || CatUsage.hasNotificationPermission(context)
+        if (!hasNotif) {
+            runCatching { notifSettingsLauncher.launch(CatUsage.notificationSettingsIntent(context)) }
+        }
+    }
     val usageLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) { hasUsage = CatUsage.hasUsageAccess(context) }
     val overlayLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) { hasOverlay = CatUsage.canDrawOverlay(context) }
+    val batteryLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { ignoreBattery = CatUsage.isIgnoringBatteryOptimizations(context) }
+    val autoStartLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { }
 
-    SettingsGroup("猫猫提醒权限") {
+    SettingsGroup("权限与系统限制") {
         Text(
-            "这里只负责申请系统权限。选择要监控的 App、设置每日时长，请到「更多 → 猫猫提醒」里配置。",
+            "集中管理系统权限与后台限制，保障通知与猫猫提醒稳定运行。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(vertical = 8.dp),
         )
-        PermissionRow("使用情况访问权限", hasUsage) { usageLauncher.launch(CatUsage.usageAccessIntent()) }
-        PermissionRow("悬浮窗权限", hasOverlay) { overlayLauncher.launch(CatUsage.overlayPermissionIntent(context)) }
-    }
-}
-
-@Composable
-private fun PermissionRow(label: String, granted: Boolean, onGrant: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().padding(vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-        Text(
-            if (granted) "已授权" else "未授权",
-            style = MaterialTheme.typography.bodySmall,
-            color = if (granted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
-        )
-        if (!granted) {
-            TextButton(onClick = onGrant) { Text("去授权") }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            CatPermissionRow(
+                label = "通知权限",
+                hint = "灵动岛与守护服务常驻通知",
+                granted = hasNotif,
+            ) { notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }
         }
+        CatPermissionRow(
+            label = "使用情况访问",
+            hint = "统计各 App 今日用时",
+            granted = hasUsage,
+        ) { runCatching { usageLauncher.launch(CatUsage.usageAccessIntent()) } }
+        CatPermissionRow(
+            label = "悬浮窗权限",
+            hint = "显示全屏猫猫拦截页",
+            granted = hasOverlay,
+        ) { runCatching { overlayLauncher.launch(CatUsage.overlayPermissionIntent(context)) } }
+        CatPermissionRow(
+            label = "忽略电池优化",
+            hint = "避免后台守护被系统省电挂起",
+            granted = ignoreBattery,
+        ) { runCatching { batteryLauncher.launch(CatUsage.batteryOptimizationIntent(context)) } }
+        CatPermissionRow(
+            label = "后台自启动",
+            hint = "划掉任务后自动拉起守护（小米等机型建议开启）",
+            granted = true,
+            statusText = "去设置",
+        ) { runCatching { autoStartLauncher.launch(CatUsage.autoStartIntent(context)) } }
     }
 }
 
 @Composable
-private fun DebugGroup(vm: SettingsViewModel) {
+private fun DebugGroup(s: Settings, vm: SettingsViewModel) {
     val dbg by DebugConfig.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var showRestart by remember { mutableStateOf(false) }
+    val simulating = s.newVersionAvailable == "9.9.9"
 
     SettingsGroup("开发者 / Debug") {
         Text(
-            "调试模式：开启后顶部常驻 DEBUG 提示；下方的测试数据库、模拟新版本、导出日志等调试功能都需要先打开这个开关才能使用。",
+            "开启后顶部常驻 DEBUG 提示，并解锁下方调试工具。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(vertical = 8.dp),
         )
         SettingSwitchRow(
             label = "调试模式",
-            subtitle = "顶部显示 DEBUG 标识；下方可切换测试数据库",
+            subtitle = "顶部显示 DEBUG 标识，解锁测试数据库",
             checked = dbg.enabled,
             onChange = { on ->
                 val before = DebugConfig.onTestDb
                 DebugConfig.setEnabled(on)
+                // 关闭调试模式时，把「模拟新版本 9.9.9」的假状态一并清掉
+                if (!on && s.newVersionAvailable == "9.9.9") vm.clearSimulatedNewVersion()
                 // 只要"实际用哪个库"发生变化就提示重启（例如关掉 debug 会从测试库回到真实库）
                 if (DebugConfig.onTestDb != before) showRestart = true
             },
         )
         SettingSwitchRow(
             label = "使用测试数据库",
-            subtitle = "全新空库 app_test.db，与真实库完全隔离；切换后需要重启 App 生效",
+            subtitle = "独立空库 app_test.db，切换后需重启生效",
             checked = dbg.useTestDb,
             onChange = { on ->
                 val before = DebugConfig.onTestDb
@@ -517,16 +691,28 @@ private fun DebugGroup(vm: SettingsViewModel) {
             },
             disabledStateDesc = if (!dbg.enabled) "先开启「调试模式」" else null,
         )
-        TextButton(enabled = dbg.enabled, onClick = { vm.simulateNewVersion() }) {
-            Text("模拟发现新版本（测试 NEW 提示 / 关于页自动显示）")
-        }
-        TextButton(enabled = dbg.enabled, onClick = {
-            scope.launch {
-                val text = DebugReport.build(context)
-                DebugReport.share(context, text)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(
+                enabled = dbg.enabled,
+                onClick = { vm.simulateNewVersion() },
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+            ) {
+                Text(if (simulating) "清除模拟" else "模拟新版本", maxLines = 1, softWrap = false)
             }
-        }) {
-            Text("导出调试日志（日志+命令，分享给 DSH / Agent 排查）")
+            OutlinedButton(
+                enabled = dbg.enabled,
+                onClick = {
+                    scope.launch {
+                        val text = DebugReport.build(context)
+                        DebugReport.share(context, text)
+                    }
+                },
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+            ) {
+                Text("导出调试日志", maxLines = 1, softWrap = false)
+            }
         }
         Text(
             if (DebugConfig.onTestDb) "当前：测试数据库（app_test.db）" else "当前：真实数据库（app.db）",
@@ -560,13 +746,17 @@ private fun DebugGroup(vm: SettingsViewModel) {
 }
 
 @Composable
-private fun AboutGroup(versionName: String, onOpenGiscus: () -> Unit) {
+private fun AboutGroup(versionName: String, onOpenGiscus: (Rect) -> Unit) {
+    var giscusBounds by remember { mutableStateOf(Rect.Zero) }
     SettingsGroup("关于") {
         Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("版本", Modifier.weight(1f))
             Text(versionName)
         }
-        TextButton(onClick = onOpenGiscus) { Text("Giscus 评论配置") }
+        TextButton(
+            onClick = { onOpenGiscus(giscusBounds) },
+            modifier = Modifier.onGloballyPositioned { giscusBounds = it.boundsInRoot() },
+        ) { Text("GitHub 留言板 / Giscus 配置") }
         Text(
             "开发进度与开源许可见「更多 → 关于」喵",
             style = MaterialTheme.typography.bodySmall,
@@ -578,32 +768,134 @@ private fun AboutGroup(versionName: String, onOpenGiscus: () -> Unit) {
 
 @Composable
 private fun GiscusConfigDialog(
-    current: GiscusConfig,
+    useCustom: Boolean,
+    custom: GiscusConfig,
+    clientId: String,
+    origin: Rect = Rect.Zero,
     onDismiss: () -> Unit,
-    onSave: (GiscusConfig) -> Unit,
+    onSelectSlot: (Boolean) -> Unit,
+    onSaveCustom: (GiscusConfig) -> Unit,
+    onSaveClientId: (String) -> Unit,
 ) {
-    var repo by remember { mutableStateOf(current.repo) }
-    var repoId by remember { mutableStateOf(current.repoId) }
-    var category by remember { mutableStateOf(current.category) }
-    var categoryId by remember { mutableStateOf(current.categoryId) }
-    var mapping by remember { mutableStateOf(current.mapping) }
-    var term by remember { mutableStateOf(current.term) }
-    var lang by remember { mutableStateOf(current.lang) }
+    val builtIn = remember { GiscusConfig() }
+    var slotCustom by remember { mutableStateOf(useCustom) }
+    // 与留言板页顶栏切换按钮双向同步：外部切槽位时同步当前选中的槽位。
+    LaunchedEffect(useCustom) { slotCustom = useCustom }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Giscus 配置") },
-        text = {
+    val editing = if (slotCustom) custom else builtIn
+    var repo by remember(slotCustom, editing.repo) { mutableStateOf(editing.repo) }
+    var repoId by remember(slotCustom, editing.repoId) { mutableStateOf(editing.repoId) }
+    var category by remember(slotCustom, editing.category) { mutableStateOf(editing.category) }
+    var categoryId by remember(slotCustom, editing.categoryId) { mutableStateOf(editing.categoryId) }
+    var mapping by remember(slotCustom, editing.mapping) { mutableStateOf(editing.mapping) }
+    var term by remember(slotCustom, editing.term) { mutableStateOf(editing.term) }
+    var lang by remember(slotCustom, editing.lang) { mutableStateOf(editing.lang) }
+    val defaultClientId = com.infinite.progress.data.DEFAULT_GITHUB_OAUTH_CLIENT_ID
+    var oauthClientId by remember(clientId) {
+        mutableStateOf(if (clientId == defaultClientId) "" else clientId)
+    }
+
+    com.infinite.progress.ui.component.ContainerTransformOverlay(
+        origin = origin,
+        onDismiss = onDismiss,
+    ) { maxHeight, close ->
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(max = maxHeight)
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text("GitHub 留言板配置", style = MaterialTheme.typography.titleLarge)
             Column(
-                Modifier.height(360.dp).verticalScroll(rememberScrollState()),
+                Modifier
+                    .weight(1f, fill = false)
+                    .heightIn(max = maxHeight - 130.dp)
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                OutlinedTextField(repo, { repo = it }, label = { Text("repo（owner/name）") }, singleLine = true)
-                OutlinedTextField(repoId, { repoId = it }, label = { Text("repoId（R_…）") }, singleLine = true)
-                OutlinedTextField(category, { category = it }, label = { Text("category") }, singleLine = true)
-                OutlinedTextField(categoryId, { categoryId = it }, label = { Text("categoryId（DIC_…）") }, singleLine = true)
-                // 评论"GitHub 有但 App 里没看到喵"通常是 mapping 对不上：
-                // pathname 模式取的是 WebView 当前路径（固定为 /），与 GitHub 上的 discussion 标题不一致。
+                Text(
+                    "GitHub 留言板 · OAuth App Client ID（可选，设备码登录用）",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                OutlinedTextField(
+                    oauthClientId,
+                    { oauthClientId = it },
+                    label = { Text("自定义 OAuth Client ID（可选）") },
+                    placeholder = { Text("留空则使用默认配置，填写后覆盖") },
+                    singleLine = true,
+                )
+                Text(
+                    "默认只读浏览使用 giscus 官方服务，无需自备 Client ID；" +
+                        "仅当需要 App 内设备码登录发表评论时，再由你自行填写自己的 GitHub OAuth App Client ID" +
+                        "（GitHub → Settings → Developer settings → OAuth Apps 新建 App 后复制 Client ID）。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    "Giscus 讨论区配置 · 槽位",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = !slotCustom,
+                        onClick = {
+                            slotCustom = false
+                            onSelectSlot(false)
+                        },
+                        label = { Text("槽位 1：内置默认") },
+                    )
+                    FilterChip(
+                        selected = slotCustom,
+                        onClick = {
+                            slotCustom = true
+                            onSelectSlot(true)
+                        },
+                        label = { Text("槽位 2：自定义槽位") },
+                    )
+                }
+                Text(
+                    if (slotCustom) {
+                        "槽位 2：自定义槽位" + (if (useCustom) "（当前使用中）" else "") +
+                            "。可直接编辑 repo / repoId / category / categoryId / mapping / term / lang 并保存。"
+                    } else {
+                        "槽位 1：内置默认 hpQc/discuss" + (if (!useCustom) "（当前使用中）" else "") +
+                            "。内置配置只读，可切到槽位 2 编辑自定义槽位。"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    repo,
+                    { repo = it },
+                    label = { Text("repo（owner/name）") },
+                    singleLine = true,
+                    enabled = slotCustom,
+                )
+                OutlinedTextField(
+                    repoId,
+                    { repoId = it },
+                    label = { Text("repoId（R_…）") },
+                    singleLine = true,
+                    enabled = slotCustom,
+                )
+                OutlinedTextField(
+                    category,
+                    { category = it },
+                    label = { Text("category") },
+                    singleLine = true,
+                    enabled = slotCustom,
+                )
+                OutlinedTextField(
+                    categoryId,
+                    { categoryId = it },
+                    label = { Text("categoryId（DIC_…）") },
+                    singleLine = true,
+                    enabled = slotCustom,
+                )
                 Text(
                     "pathname 按页面路径匹配（App 内固定为 /）" +
                         "对不上就选 specific，把 term 填成 GitHub Discussions 标题喵",
@@ -615,25 +907,50 @@ private fun GiscusConfigDialog(
                         FilterChip(
                             selected = mapping == m,
                             onClick = { mapping = m },
+                            enabled = slotCustom,
                             label = { Text(m) },
                         )
                     }
                 }
-                OutlinedTextField(term, { term = it }, label = { Text("term（specific 时填 discussion 标题）") }, singleLine = true)
-                OutlinedTextField(lang, { lang = it }, label = { Text("lang") }, singleLine = true)
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = {
-                onSave(
-                    current.copy(
-                        repo = repo.trim(), repoId = repoId.trim(), category = category.trim(),
-                        categoryId = categoryId.trim(), mapping = mapping.trim(), term = term.trim(),
-                        lang = lang.trim(),
-                    ),
+                OutlinedTextField(
+                    term,
+                    { term = it },
+                    label = { Text("term（specific 时填 discussion 标题）") },
+                    singleLine = true,
+                    enabled = slotCustom,
                 )
-            }) { Text("保存") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
-    )
+                OutlinedTextField(
+                    lang,
+                    { lang = it },
+                    label = { Text("lang") },
+                    singleLine = true,
+                    enabled = slotCustom,
+                )
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = close) { Text("取消") }
+                Spacer(Modifier.width(8.dp))
+                TextButton(onClick = {
+                    onSaveClientId(oauthClientId.trim())
+                    if (slotCustom) {
+                        onSaveCustom(
+                            custom.copy(
+                                repo = repo.trim(),
+                                repoId = repoId.trim(),
+                                category = category.trim(),
+                                categoryId = categoryId.trim(),
+                                mapping = mapping.trim().ifBlank { "pathname" },
+                                term = term.trim(),
+                                lang = lang.trim().ifBlank { "zh-CN" },
+                            ),
+                        )
+                    } else {
+                        // 槽位 1 为内置默认只读配置，保存时确保当前生效槽位为槽位 1。
+                        onSelectSlot(false)
+                    }
+                    close()
+                }) { Text(if (slotCustom) "保存槽位 2" else "保存") }
+            }
+        }
+    }
 }

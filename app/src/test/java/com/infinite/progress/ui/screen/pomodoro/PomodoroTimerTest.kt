@@ -5,6 +5,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.LocalDate
+import java.time.ZoneId
 
 /** 番茄钟状态机单测：对齐第一版需求 5.2/5.3/5.4 与 9.1/9.2 的验收点。 */
 class PomodoroTimerTest {
@@ -166,5 +168,21 @@ class PomodoroTimerTest {
         assertEquals(1, fixed.shortBreakMinutes)
         assertEquals(120, fixed.longBreakMinutes)
         assertEquals(2, fixed.longBreakInterval)
+    }
+
+    @Test
+    fun `逻辑日以当地凌晨4点为界 04点前算前一天`() {
+        val zone = ZoneId.of("Asia/Shanghai")
+        fun at(d: Int, h: Int, mi: Int): Long =
+            LocalDate.of(2026, 3, d).atTime(h, mi).atZone(zone).toInstant().toEpochMilli()
+
+        val beforeFour = PomodoroTimer.cycleEpochDay(at(10, 3, 59), zone)
+        val prevNight = PomodoroTimer.cycleEpochDay(at(9, 23, 0), zone)
+        val afterFour = PomodoroTimer.cycleEpochDay(at(10, 4, 0), zone)
+
+        // 03:59 仍归属前一天（与前一晚 23:00 同一个逻辑日）
+        assertEquals(prevNight, beforeFour)
+        // 04:00 起进入新的逻辑日
+        assertEquals(beforeFour + 1, afterFour)
     }
 }

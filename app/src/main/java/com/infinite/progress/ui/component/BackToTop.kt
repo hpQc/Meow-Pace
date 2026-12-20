@@ -35,10 +35,10 @@ object ScrollToTopBus {
 private suspend fun smoothScrollToTop(state: LazyListState) {
     if (state.firstVisibleItemIndex == 0 && state.firstVisibleItemScrollOffset == 0) return
     var guard = 0
-    while ((state.firstVisibleItemIndex > 0 || state.firstVisibleItemScrollOffset > 0) && guard < 240) {
+    while ((state.firstVisibleItemIndex > 0 || state.firstVisibleItemScrollOffset > 0) && guard < 360) {
         guard++
         val viewport = state.layoutInfo.viewportSize.height
-        val step = (viewport * 0.10f).coerceAtLeast(24f)
+        val step = (viewport * 0.045f).coerceAtLeast(18f)
         val consumed = state.scrollBy(-step)
         if (consumed == 0f) break
         withFrameNanos { }

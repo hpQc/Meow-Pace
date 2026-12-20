@@ -2,7 +2,12 @@
 
 package com.infinite.progress.ui.screen.tasks
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,10 +19,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -53,13 +61,19 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -77,8 +91,7 @@ import com.infinite.progress.ui.component.ScrollToTopEffect
 import com.infinite.progress.ui.component.DailyBadge
 import com.infinite.progress.ui.component.EmptyHint
 import com.infinite.progress.ui.component.PriorityDot
-import com.infinite.progress.ui.component.QuickAddDialog
-import com.infinite.progress.ui.component.TaskDetailDialog
+import com.infinite.progress.ui.component.TaskActionOverlayBus
 import com.infinite.progress.ui.component.buildTaskSemantics
 import com.infinite.progress.ui.component.statusLabel
 import com.infinite.progress.ui.icons.AppIcons
@@ -97,15 +110,15 @@ import java.util.UUID
 /** Tab2「打卡与待办」：唯一可编辑/删除入口（04）。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TasksScreen(vm: TasksViewModel = viewModel()) {
+fun TasksScreen(onOpenTask: (String, Rect) -> Unit = { _, _ -> }, vm: TasksViewModel = viewModel()) {
     val ui by vm.ui.collectAsStateWithLifecycle()
-    // 瀑布流功能已移除，任务恒为横条
-    val waterfallMode = false
     val wide = LocalWindowWidthClass.current == WidthClass.Expanded
-    var creating by remember { mutableStateOf(false) }
-    var editing by remember { mutableStateOf<Task?>(null) }
     var changingTime by remember { mutableStateOf<Task?>(null) }
-    var quickAdd by remember { mutableStateOf(false) }
+    var completedExpanded by rememberSaveable { mutableStateOf(false) }
+    // 顶栏 / FAB 的 bounds：作为容器变换浮层的展开起点（boundsInRoot）。
+    var quickAddBounds by remember { mutableStateOf(Rect.Zero) }
+    var newTaskTopBounds by remember { mutableStateOf(Rect.Zero) }
+    var newTaskFabBounds by remember { mutableStateOf(Rect.Zero) }
 
     val tasksListState = rememberTabLazyState(Routes.TASKS)
     ScrollToTopEffect(tasksListState)
@@ -115,10 +128,16 @@ fun TasksScreen(vm: TasksViewModel = viewModel()) {
                 TopAppBar(
                     title = { Text("打卡与待办") },
                     actions = {
-                        IconButton(onClick = { quickAdd = true }) {
+                        IconButton(
+                            onClick = { TaskActionOverlayBus.openQuickAdd(quickAddBounds) },
+                            modifier = Modifier.onGloballyPositioned { quickAddBounds = it.boundsInRoot() },
+                        ) {
                             Icon(AppIcons.Edit, contentDescription = "粘贴清单批量加任务")
                         }
-                        IconButton(onClick = { creating = true }) {
+                        IconButton(
+                            onClick = { TaskActionOverlayBus.openTaskEdit(newTaskTopBounds, null) },
+                            modifier = Modifier.onGloballyPositioned { newTaskTopBounds = it.boundsInRoot() },
+                        ) {
                             Icon(AppIcons.Add, contentDescription = "新建任务")
                         }
                     },
@@ -126,7 +145,10 @@ fun TasksScreen(vm: TasksViewModel = viewModel()) {
             },
             floatingActionButton = {
                 if (!wide) {
-                    FloatingActionButton(onClick = { creating = true }) {
+                    FloatingActionButton(
+                        onClick = { TaskActionOverlayBus.openTaskEdit(newTaskFabBounds, null) },
+                        modifier = Modifier.onGloballyPositioned { newTaskFabBounds = it.boundsInRoot() },
+                    ) {
                         Icon(AppIcons.Add, contentDescription = "新建任务")
                     }
                 }
@@ -139,22 +161,23 @@ fun TasksScreen(vm: TasksViewModel = viewModel()) {
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                // 顺序：长期目标 → 今天打卡 → 明日 TOP5（TOP5 放最后，不抢第一屏）
+                // 第一眼先看到主要任务：长期目标 → 今天打卡 → 明日 TOP5
                 item {
                     LongTermSection(
                         tasks = ui.longTerm,
                         vm = vm,
-                        onEdit = { editing = it },
+                        onEdit = { },
                         onChangeTime = { changingTime = it },
+                        onOpenTask = onOpenTask,
                     )
                 }
                 item {
                     CheckInSection(
                         tasks = ui.today,
                         vm = vm,
-                        waterfall = waterfallMode,
-                        onEdit = { editing = it },
+                        onEdit = { },
                         onChangeTime = { changingTime = it },
+                        onOpenTask = onOpenTask,
                     )
                 }
                 item {
@@ -164,11 +187,16 @@ fun TasksScreen(vm: TasksViewModel = viewModel()) {
                         onCommit = { slot, text -> vm.setTop5(slot, text) },
                     )
                 }
+                // 按日期与关键字查找放在「明日 TOP5」之下：不遮挡首屏核心任务
                 item {
                     DateRangeBar(
                         from = ui.rangeFrom,
                         to = ui.rangeTo,
+                        rangeAll = ui.rangeAll,
+                        keyword = ui.searchKeyword,
                         onPick = { from, to -> vm.setRange(from, to) },
+                        onPickAll = { vm.setRangeAll() },
+                        onKeywordChange = { vm.setSearchKeyword(it) },
                         onClear = { vm.clearRange() },
                     )
                 }
@@ -178,20 +206,31 @@ fun TasksScreen(vm: TasksViewModel = viewModel()) {
                         RangeResultGroup(
                             from = ui.rangeFrom.orEmpty(),
                             to = ui.rangeTo.orEmpty(),
+                            rangeAll = ui.rangeAll,
+                            keyword = ui.searchKeyword,
                             tasks = rangeTasks,
                             vm = vm,
-                            waterfall = waterfallMode,
-                            onEdit = { editing = it },
+                            onEdit = { },
                             onChangeTime = { changingTime = it },
+                            onOpenTask = onOpenTask,
                         )
                     }
                 } else {
                     item { DailyListCard(ui.dailyRows) }
-                    item { TaskGroup("逾期", ui.overdue, vm, waterfallMode, onEdit = { editing = it }, onChangeTime = { changingTime = it }) }
-                    item { TaskGroup("未来", ui.future, vm, waterfallMode, onEdit = { editing = it }, onChangeTime = { changingTime = it }) }
-                    item { TaskGroup("已完成", ui.completed, vm, waterfallMode, onEdit = { editing = it }, onChangeTime = { changingTime = it }) }
-                    item { TaskGroup("已归档", ui.archived, vm, waterfallMode, onEdit = { editing = it }, onChangeTime = { changingTime = it }) }
-                    item { TaskGroup("已放弃", ui.abandoned, vm, waterfallMode, onEdit = { editing = it }, onChangeTime = { changingTime = it }) }
+                    item { TaskGroup("逾期", ui.overdue, vm, onEdit = { }, onChangeTime = { changingTime = it }, onOpenTask = onOpenTask) }
+                    item { TaskGroup("未来", ui.future, vm, onEdit = { }, onChangeTime = { changingTime = it }, onOpenTask = onOpenTask) }
+                    taskGroupLazyItems(
+                        title = "已完成",
+                        tasks = ui.completed,
+                        expanded = completedExpanded,
+                        onToggle = { completedExpanded = !completedExpanded },
+                        vm = vm,
+                        onEdit = { },
+                        onChangeTime = { changingTime = it },
+                        onOpenTask = onOpenTask,
+                    )
+                    item { TaskGroup("已归档", ui.archived, vm, onEdit = { }, onChangeTime = { changingTime = it }, onOpenTask = onOpenTask) }
+                    item { TaskGroup("已放弃", ui.abandoned, vm, onEdit = { }, onChangeTime = { changingTime = it }, onOpenTask = onOpenTask) }
                 }
             }
             }
@@ -205,23 +244,11 @@ fun TasksScreen(vm: TasksViewModel = viewModel()) {
             Box(Modifier.weight(1.1f)) {
                 val sel = ui.byId(ui.selectedId)
                 if (sel == null) EmptyHint("从左侧挑个任务看详情吧")
-                else TaskDetailPane(sel, vm, onEdit = { editing = sel }, onChangeTime = { changingTime = sel })
+                else TaskDetailPane(sel, vm, onEdit = { }, onChangeTime = { changingTime = sel })
             }
         }
     } else {
         list()
-    }
-
-    if (creating || editing != null) {
-        TaskEditDialog(
-            initial = editing,
-            onDismiss = { creating = false; editing = null },
-            onSave = { draft ->
-                vm.save(draft)
-                creating = false
-                editing = null
-            },
-        )
     }
 
     changingTime?.let { task ->
@@ -232,16 +259,6 @@ fun TasksScreen(vm: TasksViewModel = viewModel()) {
                 changingTime = null
             },
             onDismiss = { changingTime = null },
-        )
-    }
-
-    if (quickAdd) {
-        QuickAddDialog(
-            onDismiss = { quickAdd = false },
-            onCreate = { items ->
-                vm.createTasks(items)
-                quickAdd = false
-            },
         )
     }
 
@@ -272,25 +289,100 @@ fun TasksScreen(vm: TasksViewModel = viewModel()) {
 private fun DateRangeBar(
     from: String?,
     to: String?,
+    rangeAll: Boolean,
+    keyword: String,
     onPick: (String, String) -> Unit,
+    onPickAll: () -> Unit,
+    onKeywordChange: (String) -> Unit,
     onClear: () -> Unit,
 ) {
     var showPicker by remember { mutableStateOf(false) }
-    Row(
+    var searchExpanded by remember(keyword.isNotBlank()) { mutableStateOf(keyword.isNotBlank()) }
+    val today = DateUtils.logicalToday()
+    val quick = remember(today) { dateQuickRanges(today) }
+    val hasFilter = from != null || rangeAll || keyword.isNotBlank()
+    Column(
         Modifier.fillMaxWidth().padding(bottom = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        // 给 chip 加权重约束：否则长区间文案会把「清除」挤成竖排
-        Box(Modifier.weight(1f)) {
-            AssistChip(
+        // 标题行与收起式搜索框放在同一无 spacedBy 容器里，把 8dp 间距放进 AnimatedVisibility 内部，
+        // 避免收起动画最后一帧节点移除时 spacedBy 间距突然消失导致下方日期标签跳动。
+        Column(Modifier.fillMaxWidth()) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    AppIcons.Calendar,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text("按日期找任务", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                if (hasFilter) {
+                    TextButton(onClick = onClear) { Text("清除", maxLines = 1) }
+                }
+                // 搜索框默认收起，只在标题行右侧留一个紧凑的放大镜入口；keyword 非空时图标高亮提醒正在筛选。
+                IconButton(onClick = { searchExpanded = !searchExpanded }) {
+                    Icon(
+                        AppIcons.Search,
+                        contentDescription = if (searchExpanded) "收起关键字搜索" else "展开关键字搜索",
+                        tint = if (keyword.isNotBlank()) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            // 关键字搜索：点放大镜才用 AnimatedVisibility 平滑展开；可单独搜历史目标任务，也可和日期标签叠加
+            AnimatedVisibility(
+                visible = searchExpanded,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut(),
+            ) {
+                OutlinedTextField(
+                    value = keyword,
+                    onValueChange = onKeywordChange,
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
+                    placeholder = { Text("搜索任务标题、备注或标签…") },
+                    trailingIcon = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (keyword.isNotEmpty()) {
+                                IconButton(onClick = { onKeywordChange("") }) {
+                                    Icon(AppIcons.Close, contentDescription = "清空关键字")
+                                }
+                            }
+                            IconButton(onClick = { searchExpanded = false }) {
+                                Icon(AppIcons.ExpandLess, contentDescription = "收起搜索")
+                            }
+                        }
+                    },
+                )
+            }
+        }
+        // 日期快捷入口：今天 / 昨天 / 近 7 天 / 本月 / 今年 / 去年 / 全部 / 自定义日期
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            quick.forEach { (label, f, t) ->
+                FilterChip(
+                    selected = !rangeAll && from == f && to == t,
+                    onClick = { onPick(f, t) },
+                    label = { Text(label) },
+                )
+            }
+            FilterChip(
+                selected = rangeAll,
+                onClick = onPickAll,
+                label = { Text("全部") },
+            )
+            FilterChip(
+                selected = !rangeAll && from != null && quick.none { it.second == from && it.third == to },
                 onClick = { showPicker = true },
                 label = {
                     Text(
-                        text = when {
-                            from == null -> "按日期查看"
-                            from == to -> "日期：$from"
-                            else -> "$from ~ ${to.orEmpty()}"
-                        },
+                        if (from == null) "自定义日期…"
+                        else if (from == to) "日期：$from"
+                        else "$from ~ ${to.orEmpty()}",
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -298,8 +390,17 @@ private fun DateRangeBar(
                 leadingIcon = { Icon(AppIcons.ExpandMore, contentDescription = null) },
             )
         }
-        if (from != null) {
-            TextButton(onClick = onClear) { Text("清除", maxLines = 1) }
+        if (hasFilter) {
+            val parts = buildList {
+                if (rangeAll) add("全部")
+                else if (from != null) add(if (from == to) from else "$from ~ ${to.orEmpty()}")
+                if (keyword.isNotBlank()) add("关键字「${keyword.trim()}」")
+            }
+            Text(
+                "正在筛选：${parts.joinToString(" · ")} · 点「清除」回分组视图",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
     if (showPicker) {
@@ -357,32 +458,71 @@ private fun RangePickerDialog(
 private fun RangeResultGroup(
     from: String,
     to: String,
+    rangeAll: Boolean,
+    keyword: String,
     tasks: List<Task>,
     vm: TasksViewModel,
-    waterfall: Boolean,
     onEdit: (Task) -> Unit,
     onChangeTime: (Task) -> Unit,
+    onOpenTask: (String, Rect) -> Unit,
 ) {
-    val count = if (from == to) "当天" else "${from} ~ ${to}"
+    val label = buildList {
+        if (rangeAll) add("全部")
+        else if (from.isNotEmpty()) add(if (from == to) "当天" else "$from ~ $to")
+        if (keyword.isNotBlank()) add("「${keyword.trim()}」")
+    }.joinToString(" · ").ifEmpty { "搜索结果" }
+    val groups = remember(tasks) { groupTasksByDate(tasks) }
     CollapsibleSection(
-        title = "按日期查看（$count，共 ${tasks.size} 条）",
+        title = "筛选结果（$label，共 ${tasks.size} 条）",
         subtitle = "含每日必做任务，清除筛选可回分组视图",
         initiallyExpanded = true,
     ) {
         if (tasks.isEmpty()) {
-            EmptyHint("这段时间没有任务喵")
-        } else if (waterfall) {
-            WaterfallTaskGrid(tasks, vm, onEdit = { onEdit(it) }, onChangeTime = { onChangeTime(it) })
+            EmptyHint("没有找到符合条件的任务喵")
         } else {
-            Column(Modifier.fillMaxWidth().animateContentSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                tasks.forEach { t ->
-                    key(t.id) {
-                        TaskRow(task = t, vm = vm, onEdit = { onEdit(t) }, onChangeTime = { onChangeTime(t) })
+            Column(Modifier.fillMaxWidth().animateContentSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    "共 ${groups.size} 天 · 按日期分组，点日期标题可折叠/展开，直接定位到某一天",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                groups.forEachIndexed { index, g ->
+                    key(g.date) {
+                        CollapsibleSection(
+                            title = "${dateHeading(g.date)} · ${g.tasks.size} 条",
+                            subtitle = null,
+                            initiallyExpanded = index == 0 || groups.size <= 7,
+                        ) {
+                            Column(
+                                Modifier.fillMaxWidth().animateContentSize(),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                g.tasks.forEach { t ->
+                                    key(t.id) {
+                                        TaskRow(task = t, vm = vm, onEdit = { onEdit(t) }, onChangeTime = { onChangeTime(t) }, onOpenTask = onOpenTask)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
     }
+}
+
+private val WEEKDAY_NAMES = arrayOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
+
+/** 日期分组的标题：「12月3日 · 周三 · 今天」。 */
+private fun dateHeading(date: String): String {
+    val d = parseDateOrNull(date) ?: return date
+    val today = DateUtils.logicalToday()
+    val tag = when (date) {
+        today -> " · 今天"
+        runCatching { LocalDate.parse(today).minusDays(1).toString() }.getOrNull() -> " · 昨天"
+        else -> ""
+    }
+    return "${d.monthValue}月${d.dayOfMonth}日 · ${WEEKDAY_NAMES[d.dayOfWeek.value - 1]}$tag"
 }
 
 private val RangeDateFmt: DateTimeFormatter = DateTimeFormatter.ofPattern("M月d日")
@@ -400,7 +540,7 @@ private fun rangeShort(task: Task): String {
 }
 
 private fun rangeStatusText(task: Task): String {
-    val today = LocalDate.now()
+    val today = DateUtils.logicalTodayDate()
     val start = parseDateOrNull(task.planDate) ?: return ""
     val end = parseDateOrNull(task.planEndDate ?: task.planDate) ?: return ""
     return when {
@@ -420,6 +560,7 @@ private fun LongTermSection(
     vm: TasksViewModel,
     onEdit: (Task) -> Unit,
     onChangeTime: (Task) -> Unit,
+    onOpenTask: (String, Rect) -> Unit,
 ) {
     Column(Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
@@ -453,17 +594,16 @@ private fun LongTermSection(
                 keyOf = { it.id },
                 onOrderChange = { ids -> vm.reorder(ids) },
             ) { t ->
-                LongTermCard(t, vm, onEdit = { onEdit(t) }, onChangeTime = { onChangeTime(t) })
+                LongTermCard(t, vm, onEdit = { onEdit(t) }, onChangeTime = { onChangeTime(t) }, onOpenTask = onOpenTask)
             }
         }
     }
 }
 
 @Composable
-private fun LongTermCard(task: Task, vm: TasksViewModel, onEdit: () -> Unit, onChangeTime: () -> Unit) {
+private fun LongTermCard(task: Task, vm: TasksViewModel, onEdit: () -> Unit, onChangeTime: () -> Unit, onOpenTask: (String, Rect) -> Unit) {
     var menu by remember { mutableStateOf(false) }
-    var detail by remember { mutableStateOf(false) }
-    if (detail) TaskDetailDialog(task, onDismiss = { detail = false })
+    var bounds by remember { mutableStateOf(Rect.Zero) }
     val fx = LocalCompleteFx.current
     CompletionEffectBox(
         effect = fx.effect,
@@ -472,7 +612,11 @@ private fun LongTermCard(task: Task, vm: TasksViewModel, onEdit: () -> Unit, onC
     ) { trigger ->
     Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.primaryContainer) {
         Column(
-            Modifier.fillMaxWidth().clickable { detail = true }.padding(16.dp),
+            Modifier
+                .fillMaxWidth()
+                .onGloballyPositioned { bounds = it.boundsInRoot() }
+                .clickable { onOpenTask(task.id, bounds) }
+                .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -503,7 +647,7 @@ private fun LongTermCard(task: Task, vm: TasksViewModel, onEdit: () -> Unit, onC
                         DropdownMenuItem(
                             text = { Text("编辑") },
                             leadingIcon = { Icon(AppIcons.Edit, null) },
-                            onClick = { menu = false; onEdit() },
+                            onClick = { menu = false; TaskActionOverlayBus.openTaskEdit(bounds, task.id) },
                         )
                         DropdownMenuItem(
                             text = { Text("归档") },
@@ -555,9 +699,9 @@ private fun LongTermCard(task: Task, vm: TasksViewModel, onEdit: () -> Unit, onC
 private fun CheckInSection(
     tasks: List<Task>,
     vm: TasksViewModel,
-    waterfall: Boolean,
     onEdit: (Task) -> Unit,
     onChangeTime: (Task) -> Unit,
+    onOpenTask: (String, Rect) -> Unit,
 ) {
     Column(Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
@@ -581,16 +725,13 @@ private fun CheckInSection(
         Column(Modifier.fillMaxWidth().animateContentSize()) {
             if (tasks.isEmpty()) {
                 EmptyHint("今天没有打卡任务喵，加一个或设个长期目标吧")
-            } else if (waterfall) {
-                // 瀑布流模式不启用长按拖动排序（横条模式下仍可拖动）
-                WaterfallTaskGrid(tasks, vm, onEdit = { onEdit(it) }, onChangeTime = { onChangeTime(it) })
             } else {
                 ReorderableColumn(
                     items = tasks,
                     keyOf = { it.id },
                     onOrderChange = { ids -> vm.reorder(ids) },
                 ) { t ->
-                    TaskRow(task = t, vm = vm, onEdit = { onEdit(t) }, onChangeTime = { onChangeTime(t) })
+                    TaskRow(task = t, vm = vm, onEdit = { onEdit(t) }, onChangeTime = { onChangeTime(t) }, onOpenTask = onOpenTask)
                 }
             }
         }
@@ -600,7 +741,7 @@ private fun CheckInSection(
 /** 改时间：选单日或一段区间（start == end 视为单日，planEndDate=null）。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ChangeTimeDialog(task: Task, onConfirm: (String, String?) -> Unit, onDismiss: () -> Unit) {
+internal fun ChangeTimeDialog(task: Task, onConfirm: (String, String?) -> Unit, onDismiss: () -> Unit) {
     RangePickerDialog(
         initialFrom = task.planDate,
         initialTo = task.planEndDate ?: task.planDate,
@@ -662,16 +803,25 @@ private fun Top5Section(
 private fun Top5Row(slot: Int, initial: String, onCommit: (Int, String) -> Unit) {
     // 只按 slot 记忆，避免"提交后 initial 变化把用户正在输入的后半段又重置掉"
     var text by remember(slot) { mutableStateOf(initial) }
+    // 记录已经提交过的内容：防抖 / 失焦 / dispose 三路都走同一个 commit()，
+    // 只有相对 lastCommitted 真的变了才写库，避免同一内容重复落库。
+    var lastCommitted by remember(slot) { mutableStateOf(initial) }
+    fun commit() {
+        if (text != lastCommitted) {
+            lastCommitted = text
+            onCommit(slot, text)
+        }
+    }
     // 打字停顿 500ms 自动保存：不再依赖"按回车/点下一个框"的失焦事件，避免整段丢失。
     androidx.compose.runtime.LaunchedEffect(text) {
-        if (text != initial) {
+        if (text != lastCommitted) {
             kotlinx.coroutines.delay(500)
-            onCommit(slot, text)
+            commit()
         }
     }
     // 离开页面（切 Tab / 返回）时补存一次，保证已经敲进去的内容不丢。
     androidx.compose.runtime.DisposableEffect(slot) {
-        onDispose { if (text != initial) onCommit(slot, text) }
+        onDispose { commit() }
     }
     Row(
         Modifier.fillMaxWidth().height(44.dp).padding(horizontal = 12.dp),
@@ -692,7 +842,7 @@ private fun Top5Row(slot: Int, initial: String, onCommit: (Int, String) -> Unit)
             cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
             modifier = Modifier
                 .weight(1f)
-                .onFocusChanged { if (!it.isFocused && text != initial) onCommit(slot, text) }
+                .onFocusChanged { if (!it.isFocused) commit() }
                 .semantics { contentDescription = "第 ${slot + 1} 件事" },
             decorationBox = { inner ->
                 Box(contentAlignment = Alignment.CenterStart) {
@@ -758,9 +908,9 @@ private fun TaskGroup(
     title: String,
     tasks: List<Task>,
     vm: TasksViewModel,
-    waterfall: Boolean,
     onEdit: (Task) -> Unit,
     onChangeTime: (Task) -> Unit,
+    onOpenTask: (String, Rect) -> Unit,
 ) {
     CollapsibleSection(
         title = "$title（${tasks.size}）",
@@ -773,13 +923,11 @@ private fun TaskGroup(
         Column(Modifier.fillMaxWidth().animateContentSize()) {
             if (tasks.isEmpty()) {
                 EmptyHint("还没有任务喵")
-            } else if (waterfall) {
-                WaterfallTaskGrid(tasks, vm, onEdit = { onEdit(it) }, onChangeTime = { onChangeTime(it) })
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     tasks.forEach { t ->
                         key(t.id) {
-                            TaskRow(task = t, vm = vm, onEdit = { onEdit(t) }, onChangeTime = { onChangeTime(t) })
+                            TaskRow(task = t, vm = vm, onEdit = { onEdit(t) }, onChangeTime = { onChangeTime(t) }, onOpenTask = onOpenTask)
                         }
                     }
                 }
@@ -788,18 +936,66 @@ private fun TaskGroup(
     }
 }
 
+/**
+ * 将分组任务直接拆成 LazyColumn 的 items 按需渲染，展开长列表（如「已完成」）时
+ * 支持无限流畅滚动且不一次性组合全部任务行。
+ */
+private fun LazyListScope.taskGroupLazyItems(
+    title: String,
+    tasks: List<Task>,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    vm: TasksViewModel,
+    onEdit: (Task) -> Unit,
+    onChangeTime: (Task) -> Unit,
+    onOpenTask: (String, Rect) -> Unit,
+) {
+    val headerTitle = "$title（${tasks.size}）"
+    item(key = "group_header_$title") {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clickable(role = Role.Button) { onToggle() }
+                .semantics(mergeDescendants = true) {
+                    contentDescription = headerTitle
+                    stateDescription = if (expanded) "已展开" else "已收起"
+                }
+                .padding(vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(headerTitle, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            Icon(
+                imageVector = if (expanded) AppIcons.ExpandLess else AppIcons.ExpandMore,
+                contentDescription = null,
+            )
+        }
+    }
+    if (expanded) {
+        if (tasks.isEmpty()) {
+            item(key = "group_empty_$title") { EmptyHint("还没有任务喵") }
+        } else {
+            items(items = tasks, key = { "${title}_${it.id}" }) { t ->
+                TaskRow(task = t, vm = vm, onEdit = { onEdit(t) }, onChangeTime = { onChangeTime(t) }, onOpenTask = onOpenTask)
+            }
+        }
+    }
+}
+
 @Composable
-private fun TaskRow(task: Task, vm: TasksViewModel, onEdit: () -> Unit, onChangeTime: () -> Unit) {
+private fun TaskRow(task: Task, vm: TasksViewModel, onEdit: () -> Unit, onChangeTime: () -> Unit, onOpenTask: (String, Rect) -> Unit) {
     var menu by remember { mutableStateOf(false) }
-    var detail by remember { mutableStateOf(false) }
-    if (detail) TaskDetailDialog(task, onDismiss = { detail = false })
+    var rowBounds by remember { mutableStateOf(Rect.Zero) }
     val fx = LocalCompleteFx.current
     CompletionEffectBox(
         effect = fx.effect,
         soundEnabled = fx.soundEnabled,
         onFinished = { vm.complete(task.id) },
     ) { trigger ->
-    SurfaceRow(task, onClick = { detail = true }) {
+    SurfaceRow(
+        task,
+        onOpen = { rect -> onOpenTask(task.id, rect) },
+        onMeasured = { rowBounds = it },
+    ) {
         PriorityDot(task.priority)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
@@ -832,7 +1028,14 @@ private fun TaskRow(task: Task, vm: TasksViewModel, onEdit: () -> Unit, onChange
             IconButton(onClick = { menu = true }, modifier = Modifier.size(40.dp)) {
                 Icon(AppIcons.MoreVert, contentDescription = "更多操作：${task.title}")
             }
-            TaskActionsMenu(menu, { menu = false }, task, vm, onEdit, onChangeTime)
+            TaskActionsMenu(
+                menu,
+                { menu = false },
+                task,
+                vm,
+                onEdit = { TaskActionOverlayBus.openTaskEdit(rowBounds, task.id) },
+                onChangeTime = onChangeTime,
+            )
         }
     }
     }
@@ -904,124 +1107,14 @@ private fun TaskActionsMenu(
     }
 }
 
-/**
- * 两列瀑布流：非懒加载，每行 2 张紧凑卡片（不足时补一个空 weight 占位保持左对齐）。
- * 不用 LazyVerticalStaggeredGrid，避免与外层 LazyColumn 嵌套滚动冲突。
- */
-@Composable
-private fun WaterfallTaskGrid(
-    tasks: List<Task>,
-    vm: TasksViewModel,
-    onEdit: (Task) -> Unit,
-    onChangeTime: (Task) -> Unit,
-) {
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        tasks.chunked(2).forEach { row ->
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.Top,
-            ) {
-                row.forEach { t ->
-                    key(t.id) {
-                        WaterfallTaskCard(
-                            task = t,
-                            vm = vm,
-                            onEdit = { onEdit(t) },
-                            onChangeTime = { onChangeTime(t) },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
-                if (row.size == 1) Spacer(Modifier.weight(1f))
-            }
-        }
-    }
-}
-
-/** 紧凑任务卡：点标题进详情、完成/撤销、右上角更多菜单，交互与横条一致。 */
-@Composable
-private fun WaterfallTaskCard(
-    task: Task,
-    vm: TasksViewModel,
-    onEdit: () -> Unit,
-    onChangeTime: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    var menu by remember { mutableStateOf(false) }
-    var detail by remember { mutableStateOf(false) }
-    if (detail) TaskDetailDialog(task, onDismiss = { detail = false })
-    val fx = LocalCompleteFx.current
-    val doneDaily = task.daily && task.lastDoneDate == DateUtils.today() && task.status == TaskStatus.ACTIVE
-    CompletionEffectBox(
-        effect = fx.effect,
-        soundEnabled = fx.soundEnabled,
-        onFinished = { vm.complete(task.id) },
-    ) { trigger ->
-        Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant,
-            modifier = modifier.fillMaxWidth(),
-        ) {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .clickable { detail = true }
-                    .padding(horizontal = 10.dp, vertical = 8.dp)
-                    .semantics(mergeDescendants = true) { contentDescription = buildTaskSemantics(task) },
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    PriorityDot(task.priority)
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        task.title,
-                        style = MaterialTheme.typography.bodyMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Box {
-                        IconButton(onClick = { menu = true }, modifier = Modifier.size(28.dp)) {
-                            Icon(AppIcons.MoreVert, contentDescription = "更多操作：${task.title}")
-                        }
-                        TaskActionsMenu(menu, { menu = false }, task, vm, onEdit, onChangeTime)
-                    }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (task.daily) {
-                        DailyBadge()
-                        Spacer(Modifier.width(4.dp))
-                    }
-                    Text(
-                        taskRowLabel(task),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (task.status == TaskStatus.COMPLETED || doneDaily) {
-                        TextButton(onClick = { vm.requestUndo(task.id) }) {
-                            Text("撤销", style = MaterialTheme.typography.bodySmall)
-                        }
-                    } else if ((task.status == TaskStatus.ACTIVE && !doneDaily) || task.status == TaskStatus.ARCHIVED) {
-                        IconButton(onClick = trigger, modifier = Modifier.size(32.dp)) {
-                            Icon(AppIcons.CheckCircle, contentDescription = "打卡完成：${task.title}", tint = MaterialTheme.colorScheme.primary)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
 @Composable
 private fun SurfaceRow(
     task: Task,
-    onClick: () -> Unit,
+    onOpen: (Rect) -> Unit,
+    onMeasured: (Rect) -> Unit = {},
     content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit,
 ) {
+    var bounds by remember { mutableStateOf(Rect.Zero) }
     androidx.compose.material3.Surface(
         shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surfaceVariant,
@@ -1029,7 +1122,8 @@ private fun SurfaceRow(
         Row(
             Modifier
                 .fillMaxWidth()
-                .clickable(onClick = onClick)
+                .onGloballyPositioned { bounds = it.boundsInRoot(); onMeasured(bounds) }
+                .clickable { onOpen(bounds) }
                 .padding(start = 14.dp, top = 4.dp, bottom = 4.dp, end = 2.dp)
                 .semantics(mergeDescendants = false) { contentDescription = buildTaskSemantics(task) },
             verticalAlignment = Alignment.CenterVertically,
@@ -1041,6 +1135,7 @@ private fun SurfaceRow(
 @Composable
 private fun TaskDetailPane(task: Task, vm: TasksViewModel, onEdit: () -> Unit, onChangeTime: () -> Unit) {
     val fx = LocalCompleteFx.current
+    var editBounds by remember { mutableStateOf(Rect.Zero) }
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -1062,7 +1157,11 @@ private fun TaskDetailPane(task: Task, vm: TasksViewModel, onEdit: () -> Unit, o
             if (task.status == TaskStatus.ACTIVE && DateUtils.isPast(task.planDate)) {
                 AssistChip(onClick = { vm.postpone(task.id) }, label = { Text("今日继续做") })
             }
-            AssistChip(onClick = onEdit, label = { Text("编辑") })
+            AssistChip(
+                onClick = { TaskActionOverlayBus.openTaskEdit(editBounds, task.id) },
+                modifier = Modifier.onGloballyPositioned { editBounds = it.boundsInRoot() },
+                label = { Text("编辑") },
+            )
             AssistChip(onClick = onChangeTime, label = { Text("改时间") })
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1094,137 +1193,169 @@ private fun taskRowLabel(task: Task): String {
     return if (task.daily) "每日必做" else statusLabel(task.status)
 }
 
+/** 「新建 / 编辑任务」表单状态：对话框与容器变换浮层共用同一份字段与日期选择逻辑。 */
+internal class TaskEditFormState(initial: Task?) {
+    var title by mutableStateOf(initial?.title.orEmpty())
+    var note by mutableStateOf(initial?.note.orEmpty())
+    var priority by mutableStateOf(initial?.priority ?: Priority.MEDIUM)
+    var planDate by mutableStateOf(initial?.planDate ?: DateUtils.today())
+    var daily by mutableStateOf(initial?.daily ?: false)
+    var tagsText by mutableStateOf(initial?.tags?.joinToString("，").orEmpty())
+    var showDatePicker by mutableStateOf(false)
+    var planEnd by mutableStateOf(initial?.planEndDate)
+    var showEndPicker by mutableStateOf(false)
+
+    val canSave: Boolean get() = title.isNotBlank()
+
+    fun build(initial: Task?): Task {
+        val tags = tagsText.split('，', ',').map { it.trim() }.filter { it.isNotEmpty() }
+        val now = System.currentTimeMillis()
+        val base = initial ?: newTaskDraft(createdAt = now, planDate = planDate)
+        return base.copy(
+            title = title.trim(),
+            note = note,
+            priority = priority,
+            // 每日必做保留用户选的开始日期，不再强行改成今天（否则明天的每日任务会跑到今天打卡里）
+            planDate = planDate,
+            tags = tags,
+            daily = daily,
+            planEndDate = if (daily) null else planEnd,
+        )
+    }
+}
+
+/**
+ * 「新建 / 编辑任务」表单字段区（标题、备注、优先级 FlowRow、每日必做开关、开始日期、结束日期、标签），
+ * 供 [TaskEditDialog] 与 TaskActionOverlay 的「新建 / 编辑任务」容器变换浮层共用，字段与日期选择逻辑完全一致。
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun TaskEditDialog(
-    initial: Task?,
-    onDismiss: () -> Unit,
-    onSave: (Task) -> Unit,
-) {
-    var title by remember { mutableStateOf(initial?.title.orEmpty()) }
-    var note by remember { mutableStateOf(initial?.note.orEmpty()) }
-    var priority by remember { mutableStateOf(initial?.priority ?: Priority.MEDIUM) }
-    var planDate by remember { mutableStateOf(initial?.planDate ?: DateUtils.today()) }
-    var daily by remember { mutableStateOf(initial?.daily ?: false) }
-    var tagsText by remember { mutableStateOf(initial?.tags?.joinToString("，").orEmpty()) }
-    var showDatePicker by remember { mutableStateOf(false) }
-    var planEnd by remember { mutableStateOf(initial?.planEndDate) }
-    var showEndPicker by remember { mutableStateOf(false) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(if (initial == null) "新建任务" else "编辑任务") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(
-                    value = title,
-                    onValueChange = { title = it },
-                    label = { Text("标题（必填）") },
-                    singleLine = true,
-                    modifier = Modifier.semantics { contentDescription = "任务标题，必填" },
-                )
-                OutlinedTextField(
-                    value = note,
-                    onValueChange = { note = it },
-                    label = { Text("备注") },
-                    minLines = 2,
-                )
-                // 4 个优先级在窄对话框里一行放不下，用 FlowRow 自动换行（否则 URGENT 被裁掉）
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Priority.entries.forEach { p ->
-                        FilterChip(
-                            selected = priority == p,
-                            onClick = { priority = p },
-                            label = { Text(p.name) },
-                        )
-                    }
-                }
-                Row(
-                    Modifier.fillMaxWidth().clickable(role = androidx.compose.ui.semantics.Role.Switch) { daily = !daily },
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("每日必做", style = MaterialTheme.typography.bodyLarge)
-                        Text(
-                            "每天自动出现在今日待办，不用反复加喵",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Switch(checked = daily, onCheckedChange = { daily = it })
-                }
-                // 开始日期：每日必做也允许指定「从哪天起每天出现」；结束日期只对长期目标（非每日）有意义。
-                TextButton(onClick = { showDatePicker = true }) {
-                    Text(
-                        if (daily) "开始日期（从这天起每天出现）：$planDate"
-                        else "开始日期：$planDate",
-                    )
-                }
-                if (!daily) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(onClick = { showEndPicker = true }) {
-                            Text("结束日期（长期目标）：${planEnd ?: "未设置"}")
-                        }
-                        if (planEnd != null) {
-                            TextButton(onClick = { planEnd = null }) { Text("清除") }
-                        }
-                    }
-                }
-                OutlinedTextField(
-                    value = tagsText,
-                    onValueChange = { tagsText = it },
-                    label = { Text("标签（逗号分隔）") },
-                    singleLine = true,
+internal fun TaskEditFormFields(state: TaskEditFormState, modifier: Modifier = Modifier) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        OutlinedTextField(
+            value = state.title,
+            onValueChange = { state.title = it },
+            label = { Text("标题（必填）") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().semantics { contentDescription = "任务标题，必填" },
+        )
+        OutlinedTextField(
+            value = state.note,
+            onValueChange = { state.note = it },
+            label = { Text("备注") },
+            minLines = 2,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        // 4 个优先级在窄对话框里一行放不下，用 FlowRow 自动换行（否则 URGENT 被裁掉）
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Priority.entries.forEach { p ->
+                FilterChip(
+                    selected = state.priority == p,
+                    onClick = { state.priority = p },
+                    label = { Text(p.name) },
                 )
             }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = title.isNotBlank(),
-                onClick = {
-                    val tags = tagsText.split('，', ',').map { it.trim() }.filter { it.isNotEmpty() }
-                    val now = System.currentTimeMillis()
-                    val base = initial ?: newTaskDraft(createdAt = now, planDate = planDate)
-                    onSave(
-                        base.copy(
-                            title = title.trim(),
-                            note = note,
-                            priority = priority,
-                            // 每日必做保留用户选的开始日期，不再强行改成今天（否则明天的每日任务会跑到今天打卡里）
-                            planDate = planDate,
-                            tags = tags,
-                            daily = daily,
-                            planEndDate = if (daily) null else planEnd,
-                        ),
-                    )
-                },
-            ) { Text("保存") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
-    )
-
-    if (showDatePicker) {
-        PlanDatePicker(
-            initial = planDate,
-            onPick = { planDate = it; showDatePicker = false },
-            onDismiss = { showDatePicker = false },
+        }
+        Row(
+            Modifier.fillMaxWidth().clickable(role = androidx.compose.ui.semantics.Role.Switch) { state.daily = !state.daily },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("每日必做", style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    "每天自动出现在今日待办，不用反复加喵",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(checked = state.daily, onCheckedChange = { state.daily = it })
+        }
+        // 开始日期：每日必做也允许指定「从哪天起每天出现」；结束日期只对长期目标（非每日）有意义。
+        TextButton(onClick = { state.showDatePicker = true }, modifier = Modifier.fillMaxWidth()) {
+            Text(
+                if (state.daily) "开始日期（从这天起每天出现）：${state.planDate}"
+                else "开始日期：${state.planDate}",
+            )
+        }
+        if (!state.daily) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = { state.showEndPicker = true }, modifier = Modifier.weight(1f)) {
+                    Text("结束日期（长期目标）：${state.planEnd ?: "未设置"}")
+                }
+                if (state.planEnd != null) {
+                    TextButton(onClick = { state.planEnd = null }) { Text("清除") }
+                }
+            }
+        }
+        OutlinedTextField(
+            value = state.tagsText,
+            onValueChange = { state.tagsText = it },
+            label = { Text("标签（逗号分隔）") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
         )
     }
 
-    if (showEndPicker) {
+    if (state.showDatePicker) {
+        PlanDatePicker(
+            initial = state.planDate,
+            onPick = { state.planDate = it; state.showDatePicker = false },
+            onDismiss = { state.showDatePicker = false },
+        )
+    }
+
+    if (state.showEndPicker) {
         EndDatePicker(
-            initial = planEnd ?: planDate,
-            minDate = planDate,
-            onPick = { planEnd = it; showEndPicker = false },
-            onDismiss = { showEndPicker = false },
+            initial = state.planEnd ?: state.planDate,
+            minDate = state.planDate,
+            onPick = { state.planEnd = it; state.showEndPicker = false },
+            onDismiss = { state.showEndPicker = false },
         )
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
+internal fun TaskEditDialog(
+    initial: Task?,
+    origin: Rect = Rect.Zero,
+    onDismiss: () -> Unit,
+    onSave: (Task) -> Unit,
+) {
+    val state = remember(initial) { TaskEditFormState(initial) }
+    com.infinite.progress.ui.component.ContainerTransformOverlay(
+        origin = origin,
+        onDismiss = onDismiss,
+    ) { maxHeight, close ->
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(max = maxHeight)
+                .verticalScroll(rememberScrollState())
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                if (initial == null) "新建任务" else "编辑任务",
+                style = MaterialTheme.typography.titleLarge,
+            )
+            TaskEditFormFields(state)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = close) { Text("取消") }
+                Spacer(Modifier.width(8.dp))
+                TextButton(
+                    enabled = state.canSave,
+                    onClick = { onSave(state.build(initial)) },
+                ) { Text("保存") }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
 private fun PlanDatePicker(initial: String, onPick: (String) -> Unit, onDismiss: () -> Unit) {
-    val todayUtc = LocalDate.now().atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+    val todayUtc = DateUtils.logicalTodayDate().atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
     val initialMillis = runCatching {
         LocalDate.parse(initial).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
     }.getOrDefault(todayUtc)
@@ -1287,7 +1418,7 @@ private fun EndDatePicker(initial: String, minDate: String, onPick: (String) -> 
 }
 
 @Composable
-private fun DeleteConfirmDialog(task: Task, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+internal fun DeleteConfirmDialog(task: Task, onConfirm: () -> Unit, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("删除任务？") },
