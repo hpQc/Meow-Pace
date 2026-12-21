@@ -223,7 +223,7 @@ fun CatReminderScreen(
                 }
             }
             item {
-                CatCard("监控的 App", if (pkgs.isEmpty()) null else "今日已用（00:00 至今）与剩余可用时长") {
+                CatCard("监控的 App", if (pkgs.isEmpty()) null else "今日已用（04:00 起算）与剩余可用时长") {
                     if (pkgs.isEmpty()) {
                         Text(
                             "还没有选择 App。点下面「选择要监控的 App」，挑出想管控的那几个喵。",

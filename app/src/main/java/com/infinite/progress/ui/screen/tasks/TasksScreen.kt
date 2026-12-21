@@ -92,6 +92,7 @@ import com.infinite.progress.ui.component.DailyBadge
 import com.infinite.progress.ui.component.EmptyHint
 import com.infinite.progress.ui.component.PriorityDot
 import com.infinite.progress.ui.component.TaskActionOverlayBus
+import com.infinite.progress.ui.component.TaskWaterfallGrid
 import com.infinite.progress.ui.component.buildTaskSemantics
 import com.infinite.progress.ui.component.statusLabel
 import com.infinite.progress.ui.icons.AppIcons
@@ -169,6 +170,7 @@ fun TasksScreen(onOpenTask: (String, Rect) -> Unit = { _, _ -> }, vm: TasksViewM
                         onEdit = { },
                         onChangeTime = { changingTime = it },
                         onOpenTask = onOpenTask,
+                        waterfall = ui.taskWaterfall,
                     )
                 }
                 item {
@@ -178,6 +180,7 @@ fun TasksScreen(onOpenTask: (String, Rect) -> Unit = { _, _ -> }, vm: TasksViewM
                         onEdit = { },
                         onChangeTime = { changingTime = it },
                         onOpenTask = onOpenTask,
+                        waterfall = ui.taskWaterfall,
                     )
                 }
                 item {
@@ -217,8 +220,8 @@ fun TasksScreen(onOpenTask: (String, Rect) -> Unit = { _, _ -> }, vm: TasksViewM
                     }
                 } else {
                     item { DailyListCard(ui.dailyRows) }
-                    item { TaskGroup("逾期", ui.overdue, vm, onEdit = { }, onChangeTime = { changingTime = it }, onOpenTask = onOpenTask) }
-                    item { TaskGroup("未来", ui.future, vm, onEdit = { }, onChangeTime = { changingTime = it }, onOpenTask = onOpenTask) }
+                    item { TaskGroup("逾期", ui.overdue, vm, onEdit = { }, onChangeTime = { changingTime = it }, onOpenTask = onOpenTask, waterfall = ui.taskWaterfall) }
+                    item { TaskGroup("未来", ui.future, vm, onEdit = { }, onChangeTime = { changingTime = it }, onOpenTask = onOpenTask, waterfall = ui.taskWaterfall) }
                     taskGroupLazyItems(
                         title = "已完成",
                         tasks = ui.completed,
@@ -228,9 +231,10 @@ fun TasksScreen(onOpenTask: (String, Rect) -> Unit = { _, _ -> }, vm: TasksViewM
                         onEdit = { },
                         onChangeTime = { changingTime = it },
                         onOpenTask = onOpenTask,
+                        waterfall = ui.taskWaterfall,
                     )
-                    item { TaskGroup("已归档", ui.archived, vm, onEdit = { }, onChangeTime = { changingTime = it }, onOpenTask = onOpenTask) }
-                    item { TaskGroup("已放弃", ui.abandoned, vm, onEdit = { }, onChangeTime = { changingTime = it }, onOpenTask = onOpenTask) }
+                    item { TaskGroup("已归档", ui.archived, vm, onEdit = { }, onChangeTime = { changingTime = it }, onOpenTask = onOpenTask, waterfall = ui.taskWaterfall) }
+                    item { TaskGroup("已放弃", ui.abandoned, vm, onEdit = { }, onChangeTime = { changingTime = it }, onOpenTask = onOpenTask, waterfall = ui.taskWaterfall) }
                 }
             }
             }
@@ -561,6 +565,7 @@ private fun LongTermSection(
     onEdit: (Task) -> Unit,
     onChangeTime: (Task) -> Unit,
     onOpenTask: (String, Rect) -> Unit,
+    waterfall: Boolean = false,
 ) {
     Column(Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
@@ -573,7 +578,7 @@ private fun LongTermSection(
             Spacer(Modifier.width(8.dp))
             Text("长期目标", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
             Text(
-                "${tasks.size} 个 · 长按拖动排序",
+                if (waterfall) "${tasks.size} 个 · 长按拖动" else "${tasks.size} 个 · 长按拖动排序",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -588,6 +593,25 @@ private fun LongTermSection(
                     modifier = Modifier.fillMaxWidth().padding(16.dp),
                 )
             }
+        } else if (waterfall) {
+            TaskWaterfallGrid(
+                tasks = tasks,
+                onPrimaryAction = { vm.complete(it.id) },
+                onOpenTask = onOpenTask,
+                isLongTerm = true,
+                onReorder = { ids -> vm.reorder(ids) },
+                menuContent = { t, b, exp, dismiss ->
+                    TaskActionsMenu(
+                        expanded = exp,
+                        onDismiss = dismiss,
+                        task = t,
+                        vm = vm,
+                        onEdit = { TaskActionOverlayBus.openTaskEdit(b, t.id) },
+                        onChangeTime = { onChangeTime(t) },
+                        allowPostpone = false,
+                    )
+                },
+            )
         } else {
             ReorderableColumn(
                 items = tasks,
@@ -702,6 +726,7 @@ private fun CheckInSection(
     onEdit: (Task) -> Unit,
     onChangeTime: (Task) -> Unit,
     onOpenTask: (String, Rect) -> Unit,
+    waterfall: Boolean = false,
 ) {
     Column(Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
@@ -714,7 +739,7 @@ private fun CheckInSection(
             Spacer(Modifier.width(8.dp))
             Text("今天打卡", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
             Text(
-                "${tasks.size} 项 · 长按拖动排序",
+                if (waterfall) "${tasks.size} 项 · 长按拖动" else "${tasks.size} 项 · 长按拖动排序",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -725,6 +750,23 @@ private fun CheckInSection(
         Column(Modifier.fillMaxWidth().animateContentSize()) {
             if (tasks.isEmpty()) {
                 EmptyHint("今天没有打卡任务喵，加一个或设个长期目标吧")
+            } else if (waterfall) {
+                TaskWaterfallGrid(
+                    tasks = tasks,
+                    onPrimaryAction = { vm.complete(it.id) },
+                    onOpenTask = onOpenTask,
+                    onReorder = { ids -> vm.reorder(ids) },
+                    menuContent = { t, b, exp, dismiss ->
+                        TaskActionsMenu(
+                            expanded = exp,
+                            onDismiss = dismiss,
+                            task = t,
+                            vm = vm,
+                            onEdit = { TaskActionOverlayBus.openTaskEdit(b, t.id) },
+                            onChangeTime = { onChangeTime(t) },
+                        )
+                    },
+                )
             } else {
                 ReorderableColumn(
                     items = tasks,
@@ -911,6 +953,7 @@ private fun TaskGroup(
     onEdit: (Task) -> Unit,
     onChangeTime: (Task) -> Unit,
     onOpenTask: (String, Rect) -> Unit,
+    waterfall: Boolean = false,
 ) {
     CollapsibleSection(
         title = "$title（${tasks.size}）",
@@ -923,6 +966,30 @@ private fun TaskGroup(
         Column(Modifier.fillMaxWidth().animateContentSize()) {
             if (tasks.isEmpty()) {
                 EmptyHint("还没有任务喵")
+            } else if (waterfall) {
+                TaskWaterfallGrid(
+                    tasks = tasks,
+                    onPrimaryAction = { t ->
+                        when (t.status) {
+                            com.infinite.progress.data.model.TaskStatus.ARCHIVED,
+                            com.infinite.progress.data.model.TaskStatus.ABANDONED,
+                            -> vm.restore(t.id)
+                            com.infinite.progress.data.model.TaskStatus.COMPLETED -> vm.requestUndo(t.id)
+                            else -> vm.complete(t.id)
+                        }
+                    },
+                    onOpenTask = onOpenTask,
+                    menuContent = { t, b, exp, dismiss ->
+                        TaskActionsMenu(
+                            expanded = exp,
+                            onDismiss = dismiss,
+                            task = t,
+                            vm = vm,
+                            onEdit = { TaskActionOverlayBus.openTaskEdit(b, t.id) },
+                            onChangeTime = { onChangeTime(t) },
+                        )
+                    },
+                )
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     tasks.forEach { t ->
@@ -949,6 +1016,7 @@ private fun LazyListScope.taskGroupLazyItems(
     onEdit: (Task) -> Unit,
     onChangeTime: (Task) -> Unit,
     onOpenTask: (String, Rect) -> Unit,
+    waterfall: Boolean = false,
 ) {
     val headerTitle = "$title（${tasks.size}）"
     item(key = "group_header_$title") {
@@ -973,6 +1041,25 @@ private fun LazyListScope.taskGroupLazyItems(
     if (expanded) {
         if (tasks.isEmpty()) {
             item(key = "group_empty_$title") { EmptyHint("还没有任务喵") }
+        } else if (waterfall) {
+            item(key = "group_wf_$title") {
+                TaskWaterfallGrid(
+                    tasks = tasks,
+                    onPrimaryAction = { vm.requestUndo(it.id) },
+                    onOpenTask = onOpenTask,
+                    isCompletedStyle = title == "已完成",
+                    menuContent = { t, b, exp, dismiss ->
+                        TaskActionsMenu(
+                            expanded = exp,
+                            onDismiss = dismiss,
+                            task = t,
+                            vm = vm,
+                            onEdit = { TaskActionOverlayBus.openTaskEdit(b, t.id) },
+                            onChangeTime = { onChangeTime(t) },
+                        )
+                    },
+                )
+            }
         } else {
             items(items = tasks, key = { "${title}_${it.id}" }) { t ->
                 TaskRow(task = t, vm = vm, onEdit = { onEdit(t) }, onChangeTime = { onChangeTime(t) }, onOpenTask = onOpenTask)
@@ -1050,10 +1137,12 @@ private fun TaskActionsMenu(
     vm: TasksViewModel,
     onEdit: () -> Unit,
     onChangeTime: () -> Unit,
+    allowPostpone: Boolean = true,
 ) {
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
-        // 逾期任务原来行内有个「今日继续做」按钮，任务多时太占位置，收进菜单
-        if (task.status == TaskStatus.ACTIVE && DateUtils.isPast(task.planDate)) {
+        // 逾期任务原来行内有个「今日继续做」按钮，任务多时太占位置，收进菜单；
+        // 长期目标默认菜单不含该项，通过 allowPostpone = false 保持一致。
+        if (allowPostpone && task.status == TaskStatus.ACTIVE && DateUtils.isPast(task.planDate)) {
             DropdownMenuItem(
                 text = { Text("今日继续做") },
                 leadingIcon = { Icon(AppIcons.Restore, null) },

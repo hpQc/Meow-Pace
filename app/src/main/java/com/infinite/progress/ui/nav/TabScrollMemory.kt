@@ -64,7 +64,7 @@ fun rememberTabScrollState(route: String): ScrollState {
         val value = TabScrollMemory.verticalPosition(route)
         return remember(route) { ScrollState(value) }
     }
-    val state = rememberScrollState()
+    val state = remember(route) { ScrollState(TabScrollMemory.verticalPosition(route)) }
     LaunchedEffect(state, route) {
         snapshotFlow { state.value }.collect { TabScrollMemory.rememberVertical(route, it) }
     }

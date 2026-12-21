@@ -61,6 +61,7 @@ import com.infinite.progress.rust.NativeBridge
 import com.infinite.progress.ui.component.ContainerTransformOverlay
 import com.infinite.progress.ui.component.ScrollToTopEffect
 import com.infinite.progress.ui.icons.AppIcons
+import com.infinite.progress.ui.nav.rememberTabScrollState
 import com.infinite.progress.util.DateUtils
 import java.time.LocalDate
 import java.time.YearMonth
@@ -170,13 +171,29 @@ class HomeFrameworksStore(private val context: Context) {
         val FRAMEWORKS = stringPreferencesKey("home_frameworks_json")
     }
 
-    private companion object {
-        const val KEY_QUADRANTS = "framework_quadrants"
-        const val ALL_DATES_FROM = "0000-01-01"
-        const val ALL_DATES_TO = "9999-12-31"
+    companion object {
+        private const val KEY_QUADRANTS = "framework_quadrants"
+        private const val ALL_DATES_FROM = "0000-01-01"
+        private const val ALL_DATES_TO = "9999-12-31"
+
+        @Volatile
+        private var instance: HomeFrameworksStore? = null
+
+        /** 进程内单例：从二级页返回或预测返回 A1 预览时直接复用内存缓存，避免首帧闪白/重载。 */
+        fun get(context: Context): HomeFrameworksStore =
+            instance ?: synchronized(this) {
+                instance ?: HomeFrameworksStore(context.applicationContext).also { instance = it }
+            }
     }
 
+    private val _view = MutableStateFlow<HomeView?>(null)
+    val cachedView: HomeView?
+        get() = _view.value
+
     private val _data = MutableStateFlow<HomeFrameworkData?>(null)
+    val cachedData: HomeFrameworkData?
+        get() = _data.value
+
     private val _logs = MutableStateFlow<List<SopLogDto>>(emptyList())
     internal val logs: StateFlow<List<SopLogDto>> = _logs.asStateFlow()
     private val _today = MutableStateFlow(DateUtils.logicalToday())
@@ -187,7 +204,7 @@ class HomeFrameworksStore(private val context: Context) {
 
     val view: Flow<HomeView> = context.appDataStore.data.map { p ->
         val raw = p[K.VIEW]
-        HomeView.entries.firstOrNull { it.name == raw } ?: HomeView.WORKBENCH
+        (HomeView.entries.firstOrNull { it.name == raw } ?: HomeView.WORKBENCH).also { _view.value = it }
     }
 
     val data: Flow<HomeFrameworkData> = flow {
@@ -297,7 +314,10 @@ class HomeFrameworksStore(private val context: Context) {
         context.appDataStore.edit { it.remove(K.FRAMEWORKS) }
     }
 
-    suspend fun setView(v: HomeView) = context.appDataStore.edit { it[K.VIEW] = v.name }
+    suspend fun setView(v: HomeView) {
+        _view.value = v
+        context.appDataStore.edit { it[K.VIEW] = v.name }
+    }
 
     /**
      * 保存整份框架数据：
@@ -489,8 +509,8 @@ fun HomeFrameworksPanel(
     store: HomeFrameworksStore,
     modifier: Modifier = Modifier,
 ) {
-    var data by remember { mutableStateOf<HomeFrameworkData?>(null) }
-    var logs by remember { mutableStateOf<List<SopLogDto>>(emptyList()) }
+    var data by remember(store) { mutableStateOf(store.cachedData) }
+    var logs by remember(store) { mutableStateOf(store.logs.value) }
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(store) {
@@ -528,7 +548,7 @@ fun HomeFrameworksPanel(
     var quadrantEdit by remember { mutableStateOf<QuadrantEditTarget?>(null) }
     var sopDelete by remember { mutableStateOf<SopDeleteConfirm?>(null) }
 
-    val panelScrollState = rememberScrollState()
+    val panelScrollState = rememberTabScrollState("home_${view.name}")
     ScrollToTopEffect(panelScrollState)
     Box(modifier.fillMaxSize()) {
         Box(

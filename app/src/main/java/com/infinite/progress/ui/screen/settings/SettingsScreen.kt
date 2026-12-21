@@ -326,6 +326,12 @@ private fun AppearanceGroup(s: Settings, vm: SettingsViewModel) {
                 else -> null
             },
         )
+        SettingSwitchRow(
+            label = "任务瀑布流",
+            subtitle = "首页今日待办、已完成与打卡待办使用两列紧凑卡片",
+            checked = s.taskWaterfall,
+            onChange = vm::setTaskWaterfall,
+        )
         Text(
             "主题配色",
             style = MaterialTheme.typography.bodyLarge,
@@ -815,7 +821,7 @@ private fun GiscusConfigDialog(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
-                    "GitHub 留言板 · OAuth App Client ID（可选，设备码登录用）",
+                    "OAuth Client ID（可选）",
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary,
                 )
@@ -823,13 +829,11 @@ private fun GiscusConfigDialog(
                     oauthClientId,
                     { oauthClientId = it },
                     label = { Text("自定义 OAuth Client ID（可选）") },
-                    placeholder = { Text("留空则使用默认配置，填写后覆盖") },
+                    placeholder = { Text("留空用默认，填写后覆盖") },
                     singleLine = true,
                 )
                 Text(
-                    "默认只读浏览使用 giscus 官方服务，无需自备 Client ID；" +
-                        "仅当需要 App 内设备码登录发表评论时，再由你自行填写自己的 GitHub OAuth App Client ID" +
-                        "（GitHub → Settings → Developer settings → OAuth Apps 新建 App 后复制 Client ID）。",
+                    "只读浏览无需填写；仅在 App 内登录评论时填自备 GitHub OAuth Client ID。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -859,11 +863,9 @@ private fun GiscusConfigDialog(
                 }
                 Text(
                     if (slotCustom) {
-                        "槽位 2：自定义槽位" + (if (useCustom) "（当前使用中）" else "") +
-                            "。可直接编辑 repo / repoId / category / categoryId / mapping / term / lang 并保存。"
+                        "自定义槽位" + (if (useCustom) "（使用中）" else "") + "，编辑后点保存生效。"
                     } else {
-                        "槽位 1：内置默认 hpQc/discuss" + (if (!useCustom) "（当前使用中）" else "") +
-                            "。内置配置只读，可切到槽位 2 编辑自定义槽位。"
+                        "内置默认 hpQc/discuss" + (if (!useCustom) "（使用中）" else "") + "，切到槽位 2 可自定义。"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -897,8 +899,7 @@ private fun GiscusConfigDialog(
                     enabled = slotCustom,
                 )
                 Text(
-                    "pathname 按页面路径匹配（App 内固定为 /）" +
-                        "对不上就选 specific，把 term 填成 GitHub Discussions 标题喵",
+                    "对不上讨论时选 specific，把 term 填成 Discussions 标题。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

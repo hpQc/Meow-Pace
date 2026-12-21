@@ -100,6 +100,7 @@ import com.infinite.progress.ui.component.RangeChips
 import com.infinite.progress.ui.component.ScrollToTopEffect
 import com.infinite.progress.ui.component.SectionScaffold
 import com.infinite.progress.ui.component.TaskActionOverlayBus
+import com.infinite.progress.ui.component.TaskWaterfallGrid
 import com.infinite.progress.ui.component.buildTaskSemantics
 import com.infinite.progress.ui.icons.AppIcons
 import com.infinite.progress.ui.nav.Routes
@@ -130,9 +131,9 @@ fun HomeScreen(
     var heatTab by rememberSaveable { mutableIntStateOf(0) }
 
     val context = LocalContext.current
-    val frameworkStore = remember { HomeFrameworksStore(context.applicationContext) }
+    val frameworkStore = remember { HomeFrameworksStore.get(context.applicationContext) }
     val scope = rememberCoroutineScope()
-    var homeView by remember { mutableStateOf<HomeView?>(null) }
+    var homeView by remember { mutableStateOf(frameworkStore.cachedView) }
     var viewMenuOpen by remember { mutableStateOf(false) }
     var viewFabBounds by remember { mutableStateOf(Rect.Zero) }
     LaunchedEffect(frameworkStore) {
@@ -174,12 +175,13 @@ fun HomeScreen(
                                                 vm::complete,
                                                 onQuickAdd = { rect -> TaskActionOverlayBus.openQuickAdd(rect) },
                                                 onOpenTask = onOpenTask,
+                                                waterfall = ui.modules.waterfall,
                                             ) {
                                                 onOpenTasks(TaskFilterArg.Today)
                                             }
                                         }
                                         if (ui.doneToday.isNotEmpty()) {
-                                            DashboardCard { DoneTasksSection(ui.doneToday, vm::uncomplete) }
+                                            DashboardCard { DoneTasksSection(ui.doneToday, vm::uncomplete, onOpenTask = onOpenTask, waterfall = ui.modules.waterfall) }
                                         }
                                     }
                                     HomeModule.OVERVIEW -> if (ui.modules.overview) {
@@ -231,13 +233,14 @@ fun HomeScreen(
                                                 vm::complete,
                                                 onQuickAdd = { rect -> TaskActionOverlayBus.openQuickAdd(rect) },
                                                 onOpenTask = onOpenTask,
+                                                waterfall = ui.modules.waterfall,
                                             ) {
                                                 onOpenTasks(TaskFilterArg.Today)
                                             }
                                         }
                                     }
                                     if (ui.doneToday.isNotEmpty()) {
-                                        item(key = "done") { DashboardCard { DoneTasksSection(ui.doneToday, vm::uncomplete) } }
+                                        item(key = "done") { DashboardCard { DoneTasksSection(ui.doneToday, vm::uncomplete, onOpenTask = onOpenTask, waterfall = ui.modules.waterfall) } }
                                     }
                                 }
                                 HomeModule.OVERVIEW -> if (ui.modules.overview) {
@@ -831,6 +834,7 @@ private fun TodayTasksSection(
     onCheckIn: (String) -> Unit,
     onQuickAdd: (Rect) -> Unit,
     onOpenTask: (String, Rect) -> Unit,
+    waterfall: Boolean = false,
     onSeeAll: () -> Unit,
 ) {
     var quickAddBounds by remember { mutableStateOf(Rect.Zero) }
@@ -856,14 +860,23 @@ private fun TodayTasksSection(
             animating.retainAll(tasks.map { it.id }.toSet())
         }
         Column(Modifier.animateContentSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            tasks.forEach { task ->
-                key(task.id) {
-                    TodayTaskRow(
-                        task = task,
-                        onAnimStart = { if (!animating.contains(task.id)) animating.add(task.id) },
-                        onCheckIn = { onCheckIn(task.id) },
-                        onOpenTask = onOpenTask,
-                    )
+            if (waterfall && tasks.isNotEmpty()) {
+                TaskWaterfallGrid(
+                    tasks = tasks,
+                    onPrimaryAction = { onCheckIn(it.id) },
+                    onOpenTask = onOpenTask,
+                    onAnimStart = { id -> if (!animating.contains(id)) animating.add(id) },
+                )
+            } else {
+                tasks.forEach { task ->
+                    key(task.id) {
+                        TodayTaskRow(
+                            task = task,
+                            onAnimStart = { if (!animating.contains(task.id)) animating.add(task.id) },
+                            onCheckIn = { onCheckIn(task.id) },
+                            onOpenTask = onOpenTask,
+                        )
+                    }
                 }
             }
             if (tasks.isEmpty() || tasks.all { animating.contains(it.id) }) {
@@ -931,9 +944,22 @@ private fun TodayTaskRow(task: Task, onAnimStart: () -> Unit = {}, onCheckIn: ()
 
 /** 今日已完成：点一下即可改回未完成（防误触）。 */
 @Composable
-private fun DoneTasksSection(done: List<Task>, onUndo: (String) -> Unit) {
+private fun DoneTasksSection(
+    done: List<Task>,
+    onUndo: (String) -> Unit,
+    onOpenTask: (String, Rect) -> Unit = { _, _ -> },
+    waterfall: Boolean = false,
+) {
     if (done.isEmpty()) return
     SectionScaffold(title = "今日已完成", count = done.size) {
+        if (waterfall) {
+            TaskWaterfallGrid(
+                tasks = done,
+                onPrimaryAction = { onUndo(it.id) },
+                onOpenTask = onOpenTask,
+                isCompletedStyle = true,
+            )
+        } else {
         Column(Modifier.animateContentSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             done.forEach { task ->
                 key(task.id) {
@@ -970,6 +996,7 @@ private fun DoneTasksSection(done: List<Task>, onUndo: (String) -> Unit) {
                 }
                 }
             }
+        }
         }
     }
 }
