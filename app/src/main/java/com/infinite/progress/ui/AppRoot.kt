@@ -12,8 +12,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -24,19 +26,24 @@ import androidx.navigation.compose.rememberNavController
 import com.infinite.progress.data.DebugConfig
 import com.infinite.progress.data.Settings
 import com.infinite.progress.di.ServiceLocator
+import com.infinite.progress.ui.component.AchievementUnlockBus
+import com.infinite.progress.ui.component.AchievementUnlockHost
 import com.infinite.progress.ui.component.CompleteFxConfig
 import com.infinite.progress.ui.component.CompletionFxBus
 import com.infinite.progress.ui.component.FireworksOverlay
 import com.infinite.progress.ui.component.FxSound
 import com.infinite.progress.ui.component.LocalCompleteFx
+import com.infinite.progress.ui.component.OnboardingOverlay
 import com.infinite.progress.ui.component.TaskActionOverlayHost
 import com.infinite.progress.ui.component.TaskDetailOverlayHost
+import com.infinite.progress.ui.screen.practice.PracticeStatsOverlayHost
 import com.infinite.progress.ui.screen.settings.LanShareOverlayHost
 import com.infinite.progress.data.CompleteSound
 import com.infinite.progress.ui.nav.ProvideWidthClass
 import com.infinite.progress.ui.nav.rememberMotionEnabled
 import com.infinite.progress.ui.theme.AppTheme
 import com.infinite.progress.ui.theme.LocalMotionEnabled
+import kotlinx.coroutines.launch
 
 /**
  * 根：主题注入 + 动效开关 + 自适应断点 + debug 顶部提示。
@@ -51,6 +58,7 @@ fun AppRoot() {
         .collectAsStateWithLifecycle(initialValue = null)
     val debug by DebugConfig.state.collectAsStateWithLifecycle()
     val nav = rememberNavController()
+    val scope = rememberCoroutineScope()
 
     val s: Settings = settings ?: run {
         // 系统 splash 仍盖着；这里只画纯色底，不做任何主题/布局工作
@@ -92,8 +100,20 @@ fun AppRoot() {
                     TaskActionOverlayHost()
                     // 局域网分享 / 接收的容器变换浮层（全局挂载）。
                     LanShareOverlayHost()
+                    // 练习页统计浮层（节拍器 / 运动「统计与热力图」）：全局顶层挂载，
+                    // 遮罩盖住底栏，任意点击只收起浮层，不会误触底栏切页。
+                    PracticeStatsOverlayHost()
                     val fwKey by CompletionFxBus.fireworks
                     FireworksOverlay(fwKey)
+                    LaunchedEffect(s.onboardingDone) {
+                        if (s.onboardingDone) AchievementUnlockBus.checkNow()
+                    }
+                    AchievementUnlockHost(Modifier.align(Alignment.TopCenter))
+                    if (!s.onboardingDone) {
+                        OnboardingOverlay(
+                            onFinish = { scope.launch { ServiceLocator.settingsRepository.setOnboardingDone(true) } },
+                        )
+                    }
                     // debug 顶部提示：只要 debug 模式开启就常驻；切到测试数据库时额外标注，避免误操作真实数据。
                     if (debug.enabled) {
                         Surface(

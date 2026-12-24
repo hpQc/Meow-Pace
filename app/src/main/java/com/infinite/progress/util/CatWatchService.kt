@@ -5,10 +5,13 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -19,13 +22,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * 猫猫提醒后台守护：前台服务里每 5 秒检查一次
+ * 猫猫提醒后台守护：前台服务里非拦截态每 8 秒检查一次（拦截态 1 秒；息屏暂停轮询，亮屏立即恢复）
  * 「当前前台 App 是不是被监控的 App，且今天使用时长已超过上限」，
  * 超过就在它前面盖一层全屏猫猫视频通话拦截（[CatOverlayController]）。
  *
@@ -51,9 +55,36 @@ class CatWatchService : Service() {
     private var eventCursor = System.currentTimeMillis()
     private var currentFg: String? = null
 
+    /** 屏幕是否点亮：初始值读 PowerManager.isInteractive；息屏时暂停 tick() 轮询。 */
+    @Volatile
+    private var screenOn = true
+
+    /** 亮屏/息屏广播的唤醒信号：让轮询的等待立刻醒来，亮屏立即恢复。 */
+    private val screenWake = Channel<Unit>(Channel.CONFLATED)
+
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF -> screenOn = false
+                Intent.ACTION_SCREEN_ON -> screenOn = true
+            }
+            screenWake.trySend(Unit)
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         ensureChannel()
+        screenOn = (getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isInteractive ?: true
+        runCatching {
+            registerReceiver(
+                screenReceiver,
+                IntentFilter().apply {
+                    addAction(Intent.ACTION_SCREEN_OFF)
+                    addAction(Intent.ACTION_SCREEN_ON)
+                },
+            )
+        }
         overlay = CatOverlayController(this) { hangup() }
         startForegroundSafely()
         scope.launch {
@@ -64,11 +95,17 @@ class CatWatchService : Service() {
                 if (fgNow != null) currentFg = fgNow
             }
             while (isActive) {
+                if (!screenOn) {
+                    // 息屏：暂停 tick() 轮询 —— 不读 DataStore、不查 UsageStats，挂起等亮屏广播。
+                    withTimeoutOrNull(10_000L) { screenWake.receive() }
+                    continue
+                }
                 runCatching { tick() }
                 // 拦截层显示中时 1s 巡查一次：用户用手势回桌面能尽快撤掉覆盖。
                 // isShowing 反映 overlay 的 root 字段（主线程写），在主线程读取避免读到过期值。
                 val showing = withContext(Dispatchers.Main.immediate) { overlay.isShowing }
-                delay(if (showing) 1000 else 5000)
+                // 非拦截态放宽到 8s 一轮（省电）；拦截态保持 1s。等待期间广播会立刻唤醒。
+                withTimeoutOrNull(if (showing) 1000L else 8000L) { screenWake.receive() }
             }
         }
     }
@@ -186,6 +223,7 @@ class CatWatchService : Service() {
     }
 
     override fun onDestroy() {
+        runCatching { unregisterReceiver(screenReceiver) }
         runCatching { overlay.release() }
         scope.cancel()
         super.onDestroy()

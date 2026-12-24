@@ -1,4 +1,4 @@
-@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 
 package com.infinite.progress.ui.screen.metronome
 
@@ -9,6 +9,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -16,7 +17,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -24,24 +24,33 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,6 +60,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
@@ -59,6 +69,8 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -69,8 +81,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.infinite.progress.ui.component.HeatmapSection
-import com.infinite.progress.ui.component.ScrollToTopEffect
 import com.infinite.progress.ui.icons.AppIcons
+import com.infinite.progress.ui.screen.practice.PracticeStatsOverlayBus
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -84,13 +96,38 @@ private val COMMON_SIGNATURES = listOf(
 
 private const val FOCUS_IDLE_TIMEOUT_MS = 30_000L
 
+/** 节拍器顶栏弹层：拍号与细分 / 操作说明（统计与热力图改走 AppRoot 顶层的 PracticeStatsOverlayHost）。 */
+enum class MetronomeSheet { Signature, Tips }
+
+/** 由 PracticeScreen 顶栏与 MetronomeScreen 共享的界面状态（专注放大模式 + 顶栏弹层）。 */
+@Stable
+class MetronomeOverlayState {
+    var focusMode by mutableStateOf(false)
+    var sheet by mutableStateOf<MetronomeSheet?>(null)
+    /** 顶栏 Calendar 图标按钮的 boundsInRoot：统计浮层从这里容器变换展开。 */
+    var statsOrigin by mutableStateOf(Rect.Zero)
+}
+
+/**
+ * 节拍器主页：只保留高频核心（节拍灯 / 360° 连续渐变 BPM 圆环 / 练习计时 / 对称控制栏），
+ * 竖屏一屏完整可见不滚屏；统计热力图、拍号细分、操作说明等低频内容收进顶栏入口（对齐番茄钟）。
+ * [overlay] 与 PracticeScreen 共享：专注放大模式与顶栏弹层状态都在这里。
+ */
 @Composable
-fun MetronomeScreen(vm: MetronomeViewModel = viewModel()) {
+fun MetronomeScreen(
+    vm: MetronomeViewModel = viewModel(),
+    overlay: MetronomeOverlayState = remember { MetronomeOverlayState() },
+) {
     val ui by vm.ui.collectAsStateWithLifecycle()
     val beat by vm.beat.collectAsStateWithLifecycle()
     val elapsedSec by vm.elapsedSec.collectAsStateWithLifecycle()
 
-    var focusMode by remember { mutableStateOf(false) }
+    // 离开页面（切到运动打卡 / 退出练习页）时若统计浮层还开着：立刻清掉，
+    // 避免顶层总线继续持有并渲染已过期页面的状态。
+    DisposableEffect(Unit) {
+        onDispose { PracticeStatsOverlayBus.dismiss() }
+    }
+
     var lastActivityMs by remember { mutableStateOf(System.currentTimeMillis()) }
     val beatPulse = rememberBeatPulse(beat)
 
@@ -98,21 +135,22 @@ fun MetronomeScreen(vm: MetronomeViewModel = viewModel()) {
     LaunchedEffect(Unit) {
         while (true) {
             delay(1_000)
-            if (!focusMode && System.currentTimeMillis() - lastActivityMs >= FOCUS_IDLE_TIMEOUT_MS) {
-                focusMode = true
+            if (!overlay.focusMode && System.currentTimeMillis() - lastActivityMs >= FOCUS_IDLE_TIMEOUT_MS) {
+                overlay.focusMode = true
             }
         }
     }
 
     val exitFocus: () -> Unit = {
-        focusMode = false
+        overlay.focusMode = false
         lastActivityMs = System.currentTimeMillis()
     }
     val enterFocus: () -> Unit = {
-        focusMode = true
+        overlay.focusMode = true
         lastActivityMs = System.currentTimeMillis()
     }
     val onBeatsChange: (Int) -> Unit = { beats -> vm.setSignature(beats, ui.noteValue) }
+    val openSignature: () -> Unit = { overlay.sheet = MetronomeSheet.Signature }
     val onCycleSignature: () -> Unit = {
         val idx = COMMON_SIGNATURES.indexOfFirst { it.first == ui.beats && it.second == ui.noteValue }
         val next = COMMON_SIGNATURES[(idx + 1).mod(COMMON_SIGNATURES.size)]
@@ -135,7 +173,7 @@ fun MetronomeScreen(vm: MetronomeViewModel = viewModel()) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val landscape = maxWidth > maxHeight
             val screenHeight = maxHeight
-            if (focusMode) {
+            if (overlay.focusMode) {
                 FocusMetronome(
                     ui = ui,
                     beat = beat,
@@ -149,16 +187,18 @@ fun MetronomeScreen(vm: MetronomeViewModel = viewModel()) {
                     onBeatsChange = onBeatsChange,
                     onToggle = vm::toggle,
                     onStop = vm::stop,
+                    onTap = vm::tapTempo,
+                    onOpenSignature = openSignature,
                     onExit = exitFocus,
                 )
             } else if (landscape) {
-                // 横屏：左侧节拍灯 + 圆环调盘，右侧拍号/统计/热力图
+                // 横屏：左侧节拍灯 + 圆环调盘 + 控制栏，右侧只留低频入口快捷按钮
                 Row(
                     Modifier.fillMaxSize().padding(16.dp),
                     horizontalArrangement = Arrangement.spacedBy(20.dp),
                 ) {
                     Column(
-                        Modifier.weight(1f).fillMaxHeight(),
+                        Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
                     ) {
@@ -175,7 +215,7 @@ fun MetronomeScreen(vm: MetronomeViewModel = viewModel()) {
                             pulse = beatPulse,
                             onBpm = vm::setBpm,
                             onCommit = vm::commitBpm,
-                            maxSize = minOf(260.dp, screenHeight * 0.44f).coerceAtLeast(140.dp),
+                            maxSize = (screenHeight - 190.dp).coerceIn(72.dp, 240.dp),
                             large = false,
                         )
                         Spacer(Modifier.height(12.dp))
@@ -186,92 +226,208 @@ fun MetronomeScreen(vm: MetronomeViewModel = viewModel()) {
                             onStop = vm::stop,
                             onTap = vm::tapTempo,
                             onZoom = enterFocus,
-                            onCycleSignature = onCycleSignature,
+                            onSignature = openSignature,
+                            onSignatureLongClick = onCycleSignature,
                         )
                     }
                     Column(
                         Modifier
                             .weight(1f)
-                            .fillMaxSize()
+                            .fillMaxHeight()
                             .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        SignaturePicker(ui, vm::setSignature, vm::setSubdivision)
-                        StatsRow(ui)
-                        MetronomeHeatmapCard(ui)
+                        Text("快捷入口", style = MaterialTheme.typography.titleMedium)
+                        Spacer(Modifier.height(10.dp))
+                        OutlinedButton(onClick = openSignature, modifier = Modifier.fillMaxWidth()) {
+                            Text("拍号与细分 · ${ui.signature}")
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = {
+                                PracticeStatsOverlayBus.open(origin = overlay.statsOrigin) { maxHeight, close ->
+                                    MetronomeStatsContent(vm = vm, maxHeight = maxHeight, close = close)
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .onGloballyPositioned { coords -> overlay.statsOrigin = coords.boundsInRoot() },
+                        ) { Text("统计与热力图") }
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = { overlay.sheet = MetronomeSheet.Tips },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text("操作说明") }
                     }
                 }
             } else {
-                val listState = com.infinite.progress.ui.nav.rememberTabLazyState("feature3:metronome")
-                ScrollToTopEffect(listState)
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                // 竖屏：一屏完整可见（不滚动），只保留节拍灯 / 圆环 / 计时 / 控制栏
+                val dialMax = minOf(maxWidth - 64.dp, (screenHeight - 210.dp).coerceIn(120.dp, 280.dp))
+                Column(
+                    Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
                 ) {
-                    item(key = "dial") {
-                        Surface(
-                            shape = RoundedCornerShape(28.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainer,
-                            modifier = Modifier.fillMaxWidth(),
+                    Surface(
+                        shape = RoundedCornerShape(28.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            Modifier.fillMaxWidth().padding(16.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            Column(
-                                Modifier.fillMaxWidth().padding(16.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                            ) {
-                                BeatLampRow(
+                            BeatLampRow(
+                                ui = ui,
+                                currentBeat = beat,
+                                pulse = beatPulse,
+                                large = false,
+                                onBeatsChange = onBeatsChange,
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                MetronomeDial(
                                     ui = ui,
-                                    currentBeat = beat,
                                     pulse = beatPulse,
+                                    onBpm = vm::setBpm,
+                                    onCommit = vm::commitBpm,
+                                    maxSize = dialMax,
                                     large = false,
-                                    onBeatsChange = onBeatsChange,
-                                )
-                                Spacer(Modifier.height(10.dp))
-                                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                    MetronomeDial(
-                                        ui = ui,
-                                        pulse = beatPulse,
-                                        onBpm = vm::setBpm,
-                                        onCommit = vm::commitBpm,
-                                        maxSize = 280.dp,
-                                        large = false,
-                                    )
-                                }
-                                Spacer(Modifier.height(10.dp))
-                                TransportBar(
-                                    ui = ui,
-                                    elapsedSec = elapsedSec,
-                                    onToggle = vm::toggle,
-                                    onStop = vm::stop,
-                                    onTap = vm::tapTempo,
-                                    onZoom = enterFocus,
-                                    onCycleSignature = onCycleSignature,
                                 )
                             }
+                            Spacer(Modifier.height(10.dp))
+                            TransportBar(
+                                ui = ui,
+                                elapsedSec = elapsedSec,
+                                onToggle = vm::toggle,
+                                onStop = vm::stop,
+                                onTap = vm::tapTempo,
+                                onZoom = enterFocus,
+                                onSignature = openSignature,
+                                onSignatureLongClick = onCycleSignature,
+                            )
                         }
-                    }
-                    item(key = "signature") {
-                        Surface(
-                            shape = RoundedCornerShape(24.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainer,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            SignaturePicker(ui, vm::setSignature, vm::setSubdivision)
-                        }
-                    }
-                    item(key = "overview") { StatsRow(ui) }
-                    item(key = "heat") { MetronomeHeatmapCard(ui) }
-                    item(key = "tips") {
-                        Text(
-                            "上方 ─/+ 调拍数，拖圆环调盘调 BPM（转满 6 圈全量程），连点 Tap 测速；30 秒无操作自动放大，点空白处恢复喵",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(bottom = 24.dp),
-                        )
                     }
                 }
             }
+        }
+    }
+
+    MetronomeOverlays(ui = ui, vm = vm, overlay = overlay)
+}
+
+/** 节拍器低频弹层：拍号与细分 / 操作说明（统计与热力图已提升到 AppRoot 顶层宿主）。 */
+@Composable
+private fun MetronomeOverlays(
+    ui: MetronomeUiState,
+    vm: MetronomeViewModel,
+    overlay: MetronomeOverlayState,
+) {
+    when (overlay.sheet) {
+        MetronomeSheet.Signature -> {
+            ModalBottomSheet(onDismissRequest = { overlay.sheet = null }) {
+                Column(Modifier.fillMaxWidth()) {
+                    Text(
+                        "拍号与细分",
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    )
+                    SignaturePicker(ui, vm::setSignature, vm::setSubdivision)
+                    Spacer(Modifier.height(24.dp))
+                }
+            }
+        }
+
+        MetronomeSheet.Tips -> {
+            AlertDialog(
+                onDismissRequest = { overlay.sheet = null },
+                title = { Text("操作说明") },
+                text = {
+                    Text("上方 ─/+ 调拍数，拖圆环调盘调 BPM（转满 6 圈全量程），连点 Tap 测速；30 秒无操作自动放大，点空白处恢复喵")
+                },
+                confirmButton = {
+                    TextButton(onClick = { overlay.sheet = null }) { Text("知道了") }
+                },
+            )
+        }
+
+        null -> Unit
+    }
+}
+
+/** 节拍器「统计与练习热力图」浮层内容：由 AppRoot 顶层的 PracticeStatsOverlayHost 渲染。 */
+@Composable
+private fun MetronomeStatsContent(vm: MetronomeViewModel, maxHeight: Dp, close: () -> Unit) {
+    val ui by vm.ui.collectAsStateWithLifecycle()
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(max = maxHeight)
+            .verticalScroll(rememberScrollState())
+            .padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "统计与练习热力图",
+                style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.weight(1f),
+            )
+            IconButton(onClick = close) {
+                Icon(AppIcons.Close, contentDescription = "关闭")
+            }
+        }
+        StatsRow(ui)
+        MetronomeHeatmapCard(ui)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            TextButton(onClick = close) { Text("关闭") }
+        }
+    }
+}
+
+/**
+ * 练习页顶栏右侧的节拍器功能入口（仅 tab == 0 且非专注模式展示）：
+ * 统计与热力图 / 拍号与细分 / 更多（操作说明、进入放大模式）。
+ */
+@Composable
+fun MetronomeTopBarActions(overlay: MetronomeOverlayState, vm: MetronomeViewModel) {
+    var moreOpen by remember { mutableStateOf(false) }
+    IconButton(
+        onClick = {
+            PracticeStatsOverlayBus.open(origin = overlay.statsOrigin) { maxHeight, close ->
+                MetronomeStatsContent(vm = vm, maxHeight = maxHeight, close = close)
+            }
+        },
+        modifier = Modifier.onGloballyPositioned { coords -> overlay.statsOrigin = coords.boundsInRoot() },
+    ) {
+        Icon(AppIcons.Calendar, contentDescription = "统计与热力图")
+    }
+    IconButton(onClick = { overlay.sheet = MetronomeSheet.Signature }) {
+        Icon(AppIcons.Settings, contentDescription = "拍号与细分")
+    }
+    Box {
+        IconButton(onClick = { moreOpen = true }) {
+            Icon(AppIcons.MoreVert, contentDescription = "更多")
+        }
+        DropdownMenu(expanded = moreOpen, onDismissRequest = { moreOpen = false }) {
+            DropdownMenuItem(
+                text = { Text("操作说明") },
+                onClick = {
+                    moreOpen = false
+                    overlay.sheet = MetronomeSheet.Tips
+                },
+            )
+            DropdownMenuItem(
+                text = { Text("进入放大模式") },
+                onClick = {
+                    moreOpen = false
+                    overlay.focusMode = true
+                },
+            )
         }
     }
 }
@@ -421,7 +577,10 @@ private fun BeatLampRow(
     }
 }
 
-/** 控制栏：练习计时 mm:ss 居中 + 拍号 / 播放·暂停 / 停止 / Tap / 放大（未放大模式按键加大，易盲按防误触）。 */
+/**
+ * 控制栏：练习计时 mm:ss 居中 + Tap / 重置 / 播放·暂停 / 拍号 / 放大（未放大模式按键加大，易盲按防误触）。
+ * 拍号圆钮点击直接打开「拍号与细分」弹层，长按保留原来快速轮换常用拍号的手感。
+ */
 @Composable
 private fun TransportBar(
     ui: MetronomeUiState,
@@ -430,7 +589,8 @@ private fun TransportBar(
     onStop: () -> Unit,
     onTap: () -> Unit,
     onZoom: () -> Unit,
-    onCycleSignature: () -> Unit,
+    onSignature: () -> Unit,
+    onSignatureLongClick: () -> Unit,
 ) {
     val timeText = "%02d:%02d".format(elapsedSec / 60, elapsedSec % 60)
     val canReset = ui.running || elapsedSec > 0
@@ -513,14 +673,14 @@ private fun TransportBar(
                     modifier = Modifier.size(30.dp),
                 )
             }
-            // 右侧：拍号切换
+            // 右侧：拍号与细分（点击打开设置弹层，长按快速轮换常用拍号）
             Box(
                 Modifier
                     .size(50.dp)
                     .clip(CircleShape)
                     .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                    .clickable(onClick = onCycleSignature)
-                    .semantics { contentDescription = "当前拍号 ${ui.signature}，点击切换" },
+                    .combinedClickable(onClick = onSignature, onLongClick = onSignatureLongClick)
+                    .semantics { contentDescription = "当前拍号 ${ui.signature}，点击打开拍号与细分设置" },
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
@@ -572,8 +732,8 @@ private fun FullscreenGlyph(color: Color, modifier: Modifier = Modifier) {
 
 /**
  * 专注放大模式：只保留顶部并排大节拍灯 + 超大 BPM 圆环 + 极简播放/停止；
- * 拍号 / 设置收成右上角独立一行的两个小圆点（不再叠在节拍灯行 `+` 按钮上）。
- * 练习时间 mm:ss 清晰居中显示在圆环与播放按钮之间。点击空白处或角落小圆点恢复完整界面并重置 30 秒空闲计时。
+ * 右上角独立一行两个小圆点：拍号圆点真正打开「拍号与细分」弹层，关闭圆点退出放大模式。
+ * 练习时间 mm:ss 清晰居中显示在圆环与播放按钮之间。点击空白处同样退出放大模式并重置 30 秒空闲计时。
  */
 @Composable
 private fun FocusMetronome(
@@ -589,6 +749,8 @@ private fun FocusMetronome(
     onBeatsChange: (Int) -> Unit,
     onToggle: () -> Unit,
     onStop: () -> Unit,
+    onTap: () -> Unit,
+    onOpenSignature: () -> Unit,
     onExit: () -> Unit,
 ) {
     Box(Modifier.fillMaxSize()) {
@@ -604,13 +766,16 @@ private fun FocusMetronome(
                 .semantics { contentDescription = "点击空白处恢复完整界面" },
         )
         Column(Modifier.fillMaxSize()) {
-            // 拍号 / 设置收成右上角小圆点：独占顶行，与节拍灯行的 + 按钮完全错开（修 4/4 标签遮挡 +）。
+            // 右上角小圆点：拍号点打开「拍号与细分」弹层；关闭点退出放大模式。
             Row(
                 Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 12.dp),
                 horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                CornerDot(description = "当前拍号 ${ui.signature}，点击恢复完整界面", onClick = onExit) {
+                CornerDot(
+                    description = "当前拍号 ${ui.signature}，点击打开拍号与细分设置",
+                    onClick = onOpenSignature,
+                ) {
                     Text(
                         ui.signature,
                         style = MaterialTheme.typography.labelSmall,
@@ -618,9 +783,9 @@ private fun FocusMetronome(
                     )
                 }
                 Spacer(Modifier.width(8.dp))
-                CornerDot(description = "设置，点击恢复完整界面", onClick = onExit) {
+                CornerDot(description = "退出放大模式", onClick = onExit) {
                     Icon(
-                        AppIcons.Settings,
+                        AppIcons.Close,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(16.dp),
@@ -661,7 +826,13 @@ private fun FocusMetronome(
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
                         FocusTimeText(elapsedSec)
-                        FocusTransport(ui = ui, elapsedSec = elapsedSec, onToggle = onToggle, onStop = onStop)
+                        FocusTransport(
+                            ui = ui,
+                            elapsedSec = elapsedSec,
+                            onToggle = onToggle,
+                            onStop = onStop,
+                            onTap = onTap,
+                        )
                     }
                 }
             } else {
@@ -689,7 +860,13 @@ private fun FocusMetronome(
                     }
                     FocusTimeText(elapsedSec)
                     Spacer(Modifier.height(8.dp))
-                    FocusTransport(ui = ui, elapsedSec = elapsedSec, onToggle = onToggle, onStop = onStop)
+                    FocusTransport(
+                        ui = ui,
+                        elapsedSec = elapsedSec,
+                        onToggle = onToggle,
+                        onStop = onStop,
+                        onTap = onTap,
+                    )
                 }
             }
         }
@@ -734,12 +911,32 @@ private fun FocusTransport(
     elapsedSec: Int,
     onToggle: () -> Unit,
     onStop: () -> Unit,
+    onTap: () -> Unit,
 ) {
     val canReset = ui.running || elapsedSec > 0
+    // 对称三键：左 Tap 54dp / 中 播放·暂停 72dp / 右 重置 54dp，间距 24dp。
+    // 总宽 54 + 24 + 72 + 24 + 54，中间按钮天然严格对齐 BPM 圆环中心。
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(20.dp),
+        horizontalArrangement = Arrangement.spacedBy(24.dp),
     ) {
+        // 左侧：Tap 测速
+        Box(
+            Modifier
+                .size(54.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                .clickable(onClick = onTap)
+                .semantics { contentDescription = "Tap 测速" },
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                "Tap",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        }
+        // 正中间：播放 / 暂停（72dp 大主按钮）
         Box(
             Modifier
                 .size(72.dp)
@@ -758,6 +955,7 @@ private fun FocusTransport(
                 modifier = Modifier.size(32.dp),
             )
         }
+        // 右侧：重置计时
         Box(
             Modifier
                 .size(54.dp)

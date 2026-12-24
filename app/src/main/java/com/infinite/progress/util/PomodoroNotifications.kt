@@ -64,7 +64,7 @@ object PomodoroNotifications {
             val body = "下一步：${phaseLabel(nextPhase)}" + (record.taskTitle?.let { " · $it" } ?: "")
 
             val intent = Intent(ctx, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
                 putExtra(EXTRA_OPEN_POMODORO, true)
             }
             val pi = PendingIntent.getActivity(

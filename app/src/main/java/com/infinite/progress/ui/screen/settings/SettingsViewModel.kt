@@ -55,20 +55,47 @@ class SettingsViewModel : ViewModel() {
     fun setMotion(v: Boolean) = viewModelScope.launch { settingsRepo.setMotion(v) }
     fun setPredictiveBack(v: Boolean) = viewModelScope.launch { settingsRepo.setPredictiveBack(v) }
 
-    /** 灵动岛常驻：开关即同步发/撤常驻通知（系统不支持时退化成普通通知）。 */
-    fun setIsland(v: Boolean) = viewModelScope.launch {        settingsRepo.setIslandEnabled(v)
+    /**
+     * 灵动岛开关：开启时发一条短暂的「今日待办」提醒做预览（25 秒自动消失，不常驻）；
+     * 关闭时取消所有 island 通知（实时活动 live + 短暂提醒 brief）。
+     */
+    fun setIsland(v: Boolean) = viewModelScope.launch {
+        settingsRepo.setIslandEnabled(v)
         val ctx = ServiceLocator.appContext
         if (!v) {
-            com.infinite.progress.util.IslandNotification.cancel(ctx)
+            com.infinite.progress.util.IslandNotification.cancelAll(ctx)
         } else {
+            // 让 settingsRepository.cached 立刻反映新值，再按当前状态刷新一次番茄钟实时活动。
+            runCatching { settingsRepo.snapshot() }
             val o = taskRepo.statsOverview()
-            val planned = o.todayCompleted + o.plannedToday
-            val pct = if (planned > 0) o.todayCompleted * 100 / planned else 100
-            com.infinite.progress.util.IslandNotification.show(
+            val remaining = o.plannedToday
+            com.infinite.progress.util.IslandNotification.showDailyBrief(
+                ctx,
+                "今日任务提醒",
+                if (remaining > 0) "今天还剩 $remaining 项待办没完成" else "今天的任务都完成啦，休息一下吧",
+            )
+            runCatching { ServiceLocator.pomodoroController.syncIslandNow() }
+        }
+    }
+
+    /**
+     * 常驻进度通知开关：开启时立刻读取 statsOverview 并显示 1001 进度条；
+     * 关闭时只取消 1001（不影响灵动岛实时活动 1002–1004）。
+     */
+    fun setPersistentProgress(v: Boolean) = viewModelScope.launch {
+        settingsRepo.setPersistentProgressEnabled(v)
+        val ctx = ServiceLocator.appContext
+        if (!v) {
+            com.infinite.progress.util.IslandNotification.cancelPersistentProgress(ctx)
+        } else {
+            // 让 settingsRepository.cached 立刻反映新值，再按当前统计刷新常驻进度。
+            runCatching { settingsRepo.snapshot() }
+            val o = taskRepo.statsOverview()
+            com.infinite.progress.util.IslandNotification.showPersistentProgress(
                 ctx,
                 "喵步同行",
-                if (planned > 0) "今天已完成 ${o.todayCompleted} / $planned 项" else "今天还没有任务喵",
-                pct,
+                com.infinite.progress.util.IslandNotification.persistentProgressContent(o),
+                com.infinite.progress.util.IslandNotification.persistentProgressPercent(o),
             )
         }
     }
@@ -95,6 +122,7 @@ class SettingsViewModel : ViewModel() {
     fun setGithubOAuthClientId(v: String?) = viewModelScope.launch { settingsRepo.setGithubOAuthClientId(v) }
     fun setFireworks(v: Boolean) = viewModelScope.launch { settingsRepo.setFireworks(v) }
     fun setFireworksSound(v: Boolean) = viewModelScope.launch { settingsRepo.setFireworksSound(v) }
+    fun resetOnboarding() = viewModelScope.launch { settingsRepo.setOnboardingDone(false) }
 
     /** debug 用：在「模拟新版本 9.9.9」和「清除模拟」之间切换，用来验证首页 NEW 与关于页自动显示。 */
     fun simulateNewVersion() = viewModelScope.launch {

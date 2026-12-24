@@ -243,6 +243,17 @@
     refreshStatusPills();
     refreshHistoryUI();
 
+    try {
+      if (global.NativeBridge && NativeBridge.onDraw) {
+        NativeBridge.onDraw(
+          String(fortune.id || ''),
+          String(fortune.tier || ''),
+          Number(fortune.stickNumber || 0),
+          String(fortune.meaning || '')
+        );
+      }
+    } catch (_) {}
+
     scene.setTierVisual(fortune.meta.rgb, fortune.meta.hex, fortune.stickLabel);
     scene.startFocusCharge();
   }

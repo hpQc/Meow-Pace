@@ -40,6 +40,8 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -53,6 +55,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -61,16 +64,47 @@ import com.infinite.progress.data.model.ExercisePlan
 import com.infinite.progress.ui.component.ScrollToTopEffect
 import com.infinite.progress.ui.component.HeatmapSection
 import com.infinite.progress.ui.icons.AppIcons
+import com.infinite.progress.ui.screen.practice.PracticeStatsOverlayBus
 import com.infinite.progress.util.mmss
 import java.util.UUID
 
 /** 「完成本组」比设计时长更快=绿；达到/超过每组时长=红。 */
 private val SetUnderGreen = androidx.compose.ui.graphics.Color(0xFF2E7D32)
 
+/** 运动打卡顶栏弹层状态：运动统计与热力图弹层由顶栏入口打开。 */
+@Stable
+class WorkoutOverlayState {
+    /** 顶栏 Calendar 图标按钮的 boundsInRoot：统计浮层从这里容器变换展开。 */
+    var statsOrigin by mutableStateOf(Rect.Zero)
+}
+
+/** 练习页顶栏右侧的运动打卡入口：点开「运动统计与热力图」弹层（由 AppRoot 顶层宿主渲染）。 */
+@Composable
+fun WorkoutTopBarActions(overlay: WorkoutOverlayState, vm: WorkoutViewModel) {
+    IconButton(
+        onClick = {
+            PracticeStatsOverlayBus.open(origin = overlay.statsOrigin) { maxHeight, close ->
+                WorkoutStatsContent(vm = vm, maxHeight = maxHeight, close = close)
+            }
+        },
+        modifier = Modifier.onGloballyPositioned { coords -> overlay.statsOrigin = coords.boundsInRoot() },
+    ) {
+        Icon(AppIcons.Calendar, contentDescription = "运动统计与热力图")
+    }
+}
+
 /** 运动打卡：动作清单 + 每组打卡 + 组间休息计时 + 热力图，全部可撤销。 */
 @Composable
-fun WorkoutScreen(vm: WorkoutViewModel = viewModel()) {
+fun WorkoutScreen(
+    vm: WorkoutViewModel = viewModel(),
+    overlay: WorkoutOverlayState = remember { WorkoutOverlayState() },
+) {
     val ui by vm.ui.collectAsStateWithLifecycle()
+    // 离开页面（切到节拍器 / 退出练习页）时若统计浮层还开着：立刻清掉，
+    // 避免顶层总线继续持有并渲染已过期页面的状态。
+    DisposableEffect(Unit) {
+        onDispose { PracticeStatsOverlayBus.dismiss() }
+    }
     // 正在计时的动作 id（只在切换动作时变），用来把计时器内联进对应动作卡
     val activeId by vm.activeId.collectAsStateWithLifecycle()
     val listState = com.infinite.progress.ui.nav.rememberTabLazyState("feature3:workout")
@@ -96,7 +130,7 @@ fun WorkoutScreen(vm: WorkoutViewModel = viewModel()) {
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 88.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item(key = "rest") { RestTimerBar(vm) }
@@ -130,24 +164,6 @@ fun WorkoutScreen(vm: WorkoutViewModel = viewModel()) {
                 Spacer(Modifier.width(8.dp))
                 Text("新增动作")
             }
-        }
-        item(key = "heat") {
-            Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
-                Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                    Text("运动热力图", style = MaterialTheme.typography.titleMedium)
-                    Spacer(Modifier.height(8.dp))
-                    HeatmapSection(ui.year, ui.days, todayPrefix = "已练", todayUnit = "组")
-                }
-            }
-        }
-        item(key = "stats") { WorkoutStats(ui) }
-        item(key = "tip") {
-            Text(
-                "每完成一组点一下，休息自动倒计时（可跳过）喵",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = 24.dp),
-            )
         }
     }
 
@@ -184,6 +200,50 @@ fun WorkoutScreen(vm: WorkoutViewModel = viewModel()) {
             onDismiss = { planning = null },
         )
     }
+    }
+}
+
+/** 运动统计与热力图浮层内容：由 AppRoot 顶层的 PracticeStatsOverlayHost 渲染，竖向可滚动。 */
+@Composable
+private fun WorkoutStatsContent(vm: WorkoutViewModel, maxHeight: Dp, close: () -> Unit) {
+    val ui by vm.ui.collectAsStateWithLifecycle()
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(max = maxHeight)
+            .verticalScroll(rememberScrollState())
+            .padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "运动统计与热力图",
+                style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.weight(1f),
+            )
+            IconButton(onClick = close) {
+                Icon(AppIcons.Close, contentDescription = "关闭")
+            }
+        }
+        WorkoutStats(ui)
+        Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
+            Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                Text("运动热力图", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(8.dp))
+                HeatmapSection(ui.year, ui.days, todayPrefix = "已练", todayUnit = "组")
+            }
+        }
+        Text(
+            "每完成一组点一下，休息自动倒计时（可跳过）喵",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            TextButton(onClick = close) { Text("关闭") }
+        }
     }
 }
 

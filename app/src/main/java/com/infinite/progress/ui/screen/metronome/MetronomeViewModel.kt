@@ -7,6 +7,7 @@ import com.infinite.progress.data.PracticeSummary
 import com.infinite.progress.data.model.DayActivity
 import com.infinite.progress.di.ServiceLocator
 import com.infinite.progress.util.DateUtils
+import com.infinite.progress.util.IslandNotification
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -74,8 +75,11 @@ class MetronomeViewModel : ViewModel() {
     private var accumulatedSec: Int = 0
     private var timerJob: Job? = null
     private var tapTimes = mutableListOf<Long>()
+    /** 节拍器是否已上灵动岛（开始播放后为 true，重置 / 停止后为 false）。 */
+    private var islandVisible = false
 
     init {
+        islandRef = java.lang.ref.WeakReference(this)
         engine.onTick = { beat, _, _ -> _beat.value = beat }
         // 恢复上次的设定
         viewModelScope.launch {
@@ -110,6 +114,7 @@ class MetronomeViewModel : ViewModel() {
         if (clamped == _ui.value.bpm) return
         _ui.update { it.copy(bpm = clamped) }
         pushConfig()
+        syncMetronomeIsland()
     }
 
     fun nudgeBpm(delta: Int) {
@@ -126,12 +131,14 @@ class MetronomeViewModel : ViewModel() {
         _ui.update { it.copy(beats = beats.coerceIn(1, 16), noteValue = noteValue) }
         pushConfig()
         persist()
+        syncMetronomeIsland()
     }
 
     fun setSubdivision(v: Int) {
         _ui.update { it.copy(subdivision = v.coerceIn(1, 6)) }
         pushConfig()
         persist()
+        syncMetronomeIsland()
     }
 
     /** 连续点击求平均间隔 → BPM。 */
@@ -164,6 +171,10 @@ class MetronomeViewModel : ViewModel() {
         _elapsedSec.value = 0
         _beat.value = -1
         _ui.update { it.copy(running = false) }
+        islandVisible = false
+        runCatching {
+            IslandNotification.cancelLive(ServiceLocator.appContext, IslandNotification.ID_METRONOME)
+        }
     }
 
     /** 切到别的模式时调用，避免节拍器在后台一直响（只暂停，累计秒数保留）。 */
@@ -187,6 +198,8 @@ class MetronomeViewModel : ViewModel() {
             }
         }
         _ui.update { it.copy(running = true) }
+        islandVisible = true
+        syncMetronomeIsland()
         persist()
     }
 
@@ -203,7 +216,26 @@ class MetronomeViewModel : ViewModel() {
         flushSession()
         _beat.value = -1
         _ui.update { it.copy(running = false) }
+        syncMetronomeIsland()
         loadStats()
+    }
+
+    /**
+     * 灵动岛实时活动（id 1003）：只在开始 / 暂停 / 改 BPM / 改拍号这些离散事件里调用一次。
+     * **绝不在 [MetronomeEngine.onTick] 的每拍回调里调用**（那会把通知刷成 20 次/秒）。
+     */
+    private fun syncMetronomeIsland() {
+        if (!islandVisible) return
+        val ctx = runCatching { ServiceLocator.appContext }.getOrNull() ?: return
+        val s = _ui.value
+        runCatching {
+            val enabled = ServiceLocator.settingsRepository.cached.islandEnabled
+            if (!enabled) {
+                IslandNotification.cancelLive(ctx, IslandNotification.ID_METRONOME)
+            } else {
+                IslandNotification.showMetronome(ctx, s.bpm, s.signature, s.running)
+            }
+        }
     }
 
     private fun flushSession() {
@@ -228,7 +260,24 @@ class MetronomeViewModel : ViewModel() {
         timerJob?.cancel()
         timerJob = null
         flushSession()
+        if (!_ui.value.running) {
+            runCatching {
+                IslandNotification.cancelLive(ServiceLocator.appContext, IslandNotification.ID_METRONOME)
+            }
+        }
+        if (islandRef?.get() === this) islandRef = null
         engine.release()
         super.onCleared()
+    }
+
+    companion object {
+        /** 灵动岛「播放 / 暂停」Action 的进程内入口：弱引用当前活跃 ViewModel，不阻止回收。 */
+        private var islandRef: java.lang.ref.WeakReference<MetronomeViewModel>? = null
+
+        fun toggleFromIsland(): Boolean {
+            val vm = islandRef?.get() ?: return false
+            vm.toggle()
+            return true
+        }
     }
 }

@@ -106,7 +106,11 @@ import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(onBack: () -> Unit, vm: SettingsViewModel = viewModel()) {
+fun SettingsScreen(
+    onBack: () -> Unit,
+    onOpenAchievements: () -> Unit = {},
+    vm: SettingsViewModel = viewModel(),
+) {
     val s by vm.settings.collectAsStateWithLifecycle()
     val giscusUseCustom by vm.giscusUseCustom.collectAsStateWithLifecycle()
     val giscusCustom by vm.giscusCustomConfig.collectAsStateWithLifecycle()
@@ -165,8 +169,8 @@ fun SettingsScreen(onBack: () -> Unit, vm: SettingsViewModel = viewModel()) {
             item {
                 SettingsGroup("系统") {
                     SettingSwitchRow(
-                        label = "灵动岛常驻",
-                        subtitle = "适配澎湃 OS 焦点通知；未获白名单时显示普通通知",
+                        label = "灵动岛实时活动与任务播报",
+                        subtitle = "番茄钟、节拍器、运动进行中上岛控制；早间解锁或约 08:30 短暂播报今日任务（25 秒自动消失，不常驻）。",
                         checked = s.islandEnabled,
                         onChange = { on ->
                             if (!on) {
@@ -177,6 +181,12 @@ fun SettingsScreen(onBack: () -> Unit, vm: SettingsViewModel = viewModel()) {
                                 notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
                             }
                         },
+                    )
+                    SettingSwitchRow(
+                        label = "常驻进度通知",
+                        subtitle = "在通知栏静默显示今日任务完成进度条（不占灵动岛）。不启用后台强行保活以省电，滑掉后下次打开 App 或解锁时恢复。",
+                        checked = s.persistentProgressEnabled,
+                        onChange = vm::setPersistentProgress,
                     )
                     SettingSwitchRow(
                         label = "摇一摇抽签",
@@ -250,7 +260,14 @@ fun SettingsScreen(onBack: () -> Unit, vm: SettingsViewModel = viewModel()) {
             }
             item { CacheGroup(s, vm) }
             item { DebugGroup(s, vm) }
-            item { AboutGroup(vm.versionName) { rect -> giscusOrigin = rect; showGiscus = true } }
+            item {
+                AboutGroup(
+                    versionName = vm.versionName,
+                    onOpenGiscus = { rect -> giscusOrigin = rect; showGiscus = true },
+                    onResetOnboarding = vm::resetOnboarding,
+                    onOpenAchievements = onOpenAchievements,
+                )
+            }
         }
     }
 
@@ -752,13 +769,20 @@ private fun DebugGroup(s: Settings, vm: SettingsViewModel) {
 }
 
 @Composable
-private fun AboutGroup(versionName: String, onOpenGiscus: (Rect) -> Unit) {
+private fun AboutGroup(
+    versionName: String,
+    onOpenGiscus: (Rect) -> Unit,
+    onResetOnboarding: () -> Unit,
+    onOpenAchievements: () -> Unit,
+) {
     var giscusBounds by remember { mutableStateOf(Rect.Zero) }
     SettingsGroup("关于") {
         Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("版本", Modifier.weight(1f))
             Text(versionName)
         }
+        TextButton(onClick = onOpenAchievements) { Text("成就徽章（短 / 中 / 长期）") }
+        TextButton(onClick = onResetOnboarding) { Text("重新查看新手引导") }
         TextButton(
             onClick = { onOpenGiscus(giscusBounds) },
             modifier = Modifier.onGloballyPositioned { giscusBounds = it.boundsInRoot() },

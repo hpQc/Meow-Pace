@@ -10,6 +10,7 @@ import com.infinite.progress.data.model.Top5Event
 import com.infinite.progress.di.ServiceLocator
 import com.infinite.progress.ui.screen.celebrateIfTodayAllDone
 import com.infinite.progress.ui.screen.createParsedTasks
+import com.infinite.progress.ui.screen.refreshPersistentProgressAfterTaskChange
 import com.infinite.progress.util.DateUtils
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -154,8 +155,13 @@ class TasksViewModel : ViewModel() {
         repo.complete(id)
         loadTally()
         celebrateIfTodayAllDone(repo, settingsRepo)
+        refreshPersistentProgressAfterTaskChange()
     }
-    fun uncomplete(id: String) = viewModelScope.launch { repo.uncomplete(id); loadTally() }
+    fun uncomplete(id: String) = viewModelScope.launch {
+        repo.uncomplete(id)
+        loadTally()
+        refreshPersistentProgressAfterTaskChange()
+    }
 
     /** 撤回完成：今天的时间任务直接撤回；非今天的任务先弹二次确认。 */
     fun requestUndo(id: String) {

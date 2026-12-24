@@ -59,6 +59,7 @@ import com.infinite.progress.ui.nav.NavItem
 import com.infinite.progress.ui.nav.Routes
 import com.infinite.progress.ui.nav.WidthClass
 import com.infinite.progress.ui.screen.about.AboutScreen
+import com.infinite.progress.ui.screen.achievements.AchievementsScreen
 import com.infinite.progress.ui.screen.agent.AgentPluginMarketScreen
 import com.infinite.progress.ui.screen.agent.AgentPluginPanelScreen
 import com.infinite.progress.ui.screen.cat.CatReminderScreen
@@ -639,7 +640,12 @@ private fun AppNavGraph(
         composable(Routes.MORE) {
             Box(Modifier.fillMaxSize().padding(bottom = barHeight)) { MoreScreen(onOpen = onOpenSecondary) }
         }
-        composable(Routes.SETTINGS) { SettingsScreen(onBack = onBack) }
+        composable(Routes.SETTINGS) {
+            SettingsScreen(
+                onBack = onBack,
+                onOpenAchievements = { onOpenSecondary(Routes.ACHIEVEMENTS) },
+            )
+        }
         composable(Routes.GISCUS) { GiscusScreen(onBack = onBack) }
         composable(Routes.ABOUT) { AboutScreen(versionName = BuildConfig.VERSION_NAME, onBack = onBack) }
         composable(Routes.DATA) { DataScreen(onBack = onBack) }
@@ -661,6 +667,24 @@ private fun AppNavGraph(
         }
         composable(Routes.AGENT_PLUGIN_PANEL) {
             AgentPluginPanelScreen(onBack = onBack)
+        }
+        composable(Routes.ACHIEVEMENTS) {
+            val settings by com.infinite.progress.di.ServiceLocator.settingsRepository.settings
+                .collectAsStateWithLifecycle(initialValue = com.infinite.progress.data.Settings())
+            val pomoRecords by com.infinite.progress.di.ServiceLocator.pomodoroController.records
+                .collectAsStateWithLifecycle()
+            var metrics by remember { mutableStateOf(com.infinite.progress.data.AchievementMetrics()) }
+            val unlockedIds = remember(settings.unlockedAchievements) {
+                com.infinite.progress.data.parseUnlocked(settings.unlockedAchievements)
+            }
+            LaunchedEffect(pomoRecords) {
+                metrics = com.infinite.progress.ui.component.AchievementUnlockBus.checkNow()
+            }
+            AchievementsScreen(
+                metrics = metrics,
+                unlockedIds = unlockedIds,
+                onBack = onBack,
+            )
         }
     }
 }

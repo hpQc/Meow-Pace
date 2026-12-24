@@ -10,6 +10,7 @@ import com.infinite.progress.data.model.WorkoutSummary
 import com.infinite.progress.di.ServiceLocator
 import com.infinite.progress.util.Chime
 import com.infinite.progress.util.DateUtils
+import com.infinite.progress.util.IslandNotification
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -80,6 +81,8 @@ class WorkoutViewModel : ViewModel() {
 
     private var restJob: Job? = null
     private var autoJob: Job? = null
+    /** 上次同步到灵动岛的「训练会话」签名：签名不变就不重复 notify（每秒 tick 不会刷）。 */
+    private var islandSignature: String? = null
 
     @Volatile
     private var autoPaused = false
@@ -108,6 +111,10 @@ class WorkoutViewModel : ViewModel() {
 
     init {
         refresh()
+        islandRef = java.lang.ref.WeakReference(this)
+        viewModelScope.launch {
+            _auto.collect { a -> syncWorkoutIsland(a) }
+        }
     }
 
     fun refresh() = viewModelScope.launch {
@@ -350,9 +357,68 @@ class WorkoutViewModel : ViewModel() {
         _rest.value = null
     }
 
+    /**
+     * 灵动岛实时活动（id 1004）：存在进行中的训练会话时更新 showWorkout(...)，
+     * 结束（DONE）/ 无会话（null）时取消 1004。
+     * 只按「训练阶段签名」变化时才真正 notify —— AutoState.seconds 每秒变也不刷。
+     */
+    private fun syncWorkoutIsland(a: AutoState?) {
+        val ctx = runCatching { ServiceLocator.appContext }.getOrNull() ?: return
+        if (a == null || a.phase == AutoPhase.DONE) {
+            if (islandSignature != null) {
+                islandSignature = null
+                runCatching { IslandNotification.cancelLive(ctx, IslandNotification.ID_WORKOUT) }
+            }
+            return
+        }
+        val enabled = runCatching { ServiceLocator.settingsRepository.cached.islandEnabled }.getOrDefault(false)
+        val working = enabled && a.phase == AutoPhase.WORK && a.running
+        val sig = buildString {
+            append(if (enabled) "on" else "off").append('|').append(a.exerciseId)
+            append('|').append(a.phase).append('|').append(a.round).append('/').append(a.totalRounds)
+            append('|').append(working)
+            if (!working) append('|').append(a.seconds)
+        }
+        if (sig == islandSignature) return
+        islandSignature = sig
+        runCatching {
+            if (!enabled) {
+                IslandNotification.cancelLive(ctx, IslandNotification.ID_WORKOUT)
+            } else {
+                val detail = when (a.phase) {
+                    AutoPhase.WORK -> "第 ${a.round}/${a.totalRounds} 组 · 进行中"
+                    AutoPhase.REST -> "组间休息 · 剩 ${a.seconds} 秒"
+                    AutoPhase.DONE -> ""
+                }
+                IslandNotification.showWorkout(
+                    ctx = ctx,
+                    title = "运动打卡 · ${a.exerciseName}",
+                    startedAtMs = System.currentTimeMillis() - a.seconds * 1000L,
+                    elapsedSeconds = a.seconds,
+                    running = working,
+                    detail = detail,
+                )
+            }
+        }
+    }
+
     override fun onCleared() {
         stopRest()
         stopAuto()
+        runCatching { IslandNotification.cancelLive(ServiceLocator.appContext, IslandNotification.ID_WORKOUT) }
+        if (islandRef?.get() === this) islandRef = null
         super.onCleared()
+    }
+
+    companion object {
+        /** 灵动岛「结束」Action 的进程内入口：弱引用当前活跃 ViewModel，不阻止回收。 */
+        private var islandRef: java.lang.ref.WeakReference<WorkoutViewModel>? = null
+
+        fun stopFromIsland(): Boolean {
+            val vm = islandRef?.get() ?: return false
+            vm.stopAuto()
+            vm.stopRest()
+            return true
+        }
     }
 }

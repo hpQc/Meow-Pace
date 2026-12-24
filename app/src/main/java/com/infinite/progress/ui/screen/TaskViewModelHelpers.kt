@@ -3,8 +3,10 @@ package com.infinite.progress.ui.screen
 import com.infinite.progress.data.SettingsRepository
 import com.infinite.progress.data.TaskRepository
 import com.infinite.progress.data.model.Task
+import com.infinite.progress.di.ServiceLocator
 import com.infinite.progress.ui.component.CompletionFxBus
 import com.infinite.progress.ui.component.FxSound
+import com.infinite.progress.util.IslandNotification
 import com.infinite.progress.util.ParsedTask
 import java.util.UUID
 
@@ -49,4 +51,12 @@ internal suspend fun createParsedTasks(taskRepo: TaskRepository, items: List<Par
             ),
         )
     }
+}
+
+/**
+ * 任务完成状态变化后轻量刷新常驻进度通知 1001：仅当 persistentProgressEnabled 开启时才发。
+ * 不是常驻服务 —— 只读一次 statsOverview 并 notify，没有轮询。
+ */
+internal suspend fun refreshPersistentProgressAfterTaskChange() {
+    runCatching { IslandNotification.refreshPersistentProgressIfEnabled(ServiceLocator.appContext) }
 }

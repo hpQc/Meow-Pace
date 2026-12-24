@@ -30,8 +30,8 @@ android {
         applicationId = "top.qwqsky.index"
         minSdk = 26
         targetSdk = 35
-        versionCode = 18
-        versionName = "0.4.8"
+        versionCode = 19
+        versionName = "0.4.9"
 
         ndk {
             // 64-bit only per spec (总纲 §8).

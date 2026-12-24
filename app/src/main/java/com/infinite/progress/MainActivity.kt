@@ -9,6 +9,7 @@ import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.lifecycleScope
 import com.infinite.progress.di.ServiceLocator
 import com.infinite.progress.ui.AppRoot
+import com.infinite.progress.util.DateUtils
 import com.infinite.progress.util.IslandNotification
 import com.infinite.progress.util.PomodoroNotifications
 import com.infinite.progress.util.PomodoroOpenRequest
@@ -45,7 +46,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        // 数据每次回到前台都会变：顺手刷一下小组件与灵动岛常驻通知
+        // 数据每次回到前台都会变：顺手刷一下小组件；灵动岛只做「每日最多一次」的今日待办短暂提醒。
         lifecycleScope.launch(Dispatchers.IO) {
             runCatching { TodayWidgetProvider.refresh(this@MainActivity) }
             // 猫猫提醒：应用回到前台（Activity RESUMED，允许启动前台服务）时确保守护服务在跑，
@@ -58,15 +59,35 @@ class MainActivity : ComponentActivity() {
                 val s = ServiceLocator.settingsRepository.snapshot()
                 if (!s.islandEnabled) return@runCatching
                 val o = ServiceLocator.taskRepository.statsOverview()
-                val planned = o.todayCompleted + o.plannedToday
-                val pct = if (planned > 0) o.todayCompleted * 100 / planned else 100
-                IslandNotification.show(
+                // 当天还有未完成任务才提醒；每天最多一次（SharedPreferences 记 last_brief_date）。
+                if (o.plannedToday <= 0) return@runCatching
+                val prefs = getSharedPreferences(ISLAND_BRIEF_PREFS, MODE_PRIVATE)
+                val today = DateUtils.logicalToday()
+                if (prefs.getString(ISLAND_BRIEF_DATE_KEY, null) == today) return@runCatching
+                prefs.edit().putString(ISLAND_BRIEF_DATE_KEY, today).apply()
+                IslandNotification.showDailyBrief(
+                    this@MainActivity,
+                    "今日任务还没做完",
+                    "今天还剩 ${o.plannedToday} 项待办，去完成一件吧",
+                )
+            }
+            // 常驻进度通知 1001：开启时回到前台轻量刷新一次（不保活，滑掉后下次打开 App 或解锁恢复）。
+            runCatching {
+                val s = ServiceLocator.settingsRepository.snapshot()
+                if (!s.persistentProgressEnabled) return@runCatching
+                val o = ServiceLocator.taskRepository.statsOverview()
+                IslandNotification.showPersistentProgress(
                     this@MainActivity,
                     "喵步同行",
-                    if (planned > 0) "今天已完成 ${o.todayCompleted} / $planned 项" else "今天还没有任务喵",
-                    pct,
+                    IslandNotification.persistentProgressContent(o),
+                    IslandNotification.persistentProgressPercent(o),
                 )
             }
         }
+    }
+
+    private companion object {
+        const val ISLAND_BRIEF_PREFS = "island_brief"
+        const val ISLAND_BRIEF_DATE_KEY = "last_brief_date"
     }
 }

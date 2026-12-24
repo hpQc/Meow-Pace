@@ -75,7 +75,7 @@ data class Settings(
     val nightMode: NightMode = NightMode.FOLLOW_SYSTEM,
     /** 未启用莫奈动态取色时使用的主题配色预设。 */
     val themeColorPreset: ThemeColorPreset = ThemeColorPreset.GREEN,
-    val monetEnabled: Boolean = true,
+    val monetEnabled: Boolean = false,
     val motionEnabled: Boolean = true,
     /** 预测式返回（返回手势可预览上一页）；关闭后返回是普通切换。 */
     val predictiveBackEnabled: Boolean = true,
@@ -123,6 +123,8 @@ data class Settings(
     val githubAccessToken: String? = null,
     /** 灵动岛常驻（澎湃OS 焦点通知，尽力适配）。 */
     val islandEnabled: Boolean = false,
+    /** 常驻进度通知：在通知栏静默显示今日任务完成进度条（不占灵动岛）。 */
+    val persistentProgressEnabled: Boolean = false,
     /** 摇一摇抽签（默认关，需在设置开启）。 */
     val shakeToDraw: Boolean = false,
     // 猫猫提醒（屏幕使用时长管控）：到点用猫猫视频通话全屏拦截
@@ -134,13 +136,13 @@ data class Settings(
     /** 练习页上次停留的 Tab（0 节拍器 / 1 运动打卡），重开 App 恢复。 */
     val practiceTab: Int = 0,
     /** 完成任务反馈：动效 / 程序化音效 / 烟花 / 烟花音效。 */
-    val completeEffect: CompleteEffect = CompleteEffect.SHATTER,
+    val completeEffect: CompleteEffect = CompleteEffect.NONE,
     /** 旧布尔开关：保留用于旧版导出兼容，新逻辑以 [completeSoundMode] 为准。 */
-    val completeSound: Boolean = true,
+    val completeSound: Boolean = false,
     /** 完成音效选择（默认 / 可可萝盖章声 / 静音），与 [heatmapSkin] 相互独立。 */
-    val completeSoundMode: CompleteSound = CompleteSound.DEFAULT,
+    val completeSoundMode: CompleteSound = CompleteSound.MUTE,
     val fireworks: Boolean = false,
-    val fireworksSound: Boolean = true,
+    val fireworksSound: Boolean = false,
     /** 热力图皮肤（默认 / 可可萝签到纸）。 */
     val heatmapSkin: HeatmapSkin = HeatmapSkin.DEFAULT,
     /** 抽签保底计数、保底阈值、音效/震动。 */
@@ -154,6 +156,10 @@ data class Settings(
     val updateCheckCount: Int = 0,
     val newVersionAvailable: String? = null,
     val updateCheckResolved: Boolean = false,
+    /** 新手引导是否已完成（轻量 DataStore 键，不动 SQLite schema）。 */
+    val onboardingDone: Boolean = false,
+    /** 已解锁成就（轻量 DataStore 键，内容由成就系统自行约定）。 */
+    val unlockedAchievements: String = "",
 )
 
 /** 首页模块（03 §4、06 §6）：隐藏≠删数据；至少保留一个。 */
@@ -240,6 +246,7 @@ class SettingsRepository(private val context: Context) {
         val GH_OAUTH_CLIENT_ID = stringPreferencesKey("github_oauth_client_id")
         val GH_ACCESS_TOKEN = stringPreferencesKey("github_access_token")
         val ISLAND = booleanPreferencesKey("island_enabled")
+        val PERSISTENT_PROGRESS = booleanPreferencesKey("persistent_progress_enabled")
         val SHAKE_DRAW = booleanPreferencesKey("shake_to_draw")
         val CAT_ENABLED = booleanPreferencesKey("cat_enabled")
         val CAT_LIMIT = intPreferencesKey("cat_limit_minutes")
@@ -256,6 +263,8 @@ class SettingsRepository(private val context: Context) {
         val OMI_THRESH = intPreferencesKey("omikuji_pity_threshold")
         val OMI_SOUND = booleanPreferencesKey("omikuji_sound")
         val OMI_VIB = booleanPreferencesKey("omikuji_vibrate")
+        val ONBOARDING_DONE = booleanPreferencesKey("onboarding_done")
+        val UNLOCKED_ACHIEVEMENTS = stringPreferencesKey("unlocked_achievements")
     }
 
     /** 同步缓存：WebView 的 factory 是同步的，读不到 DataStore，就先从这里取。 */
@@ -309,20 +318,21 @@ class SettingsRepository(private val context: Context) {
             githubOAuthClientId = p[K.GH_OAUTH_CLIENT_ID]?.takeIf { it.isNotBlank() } ?: DEFAULT_GITHUB_OAUTH_CLIENT_ID,
             githubAccessToken = p[K.GH_ACCESS_TOKEN],
             islandEnabled = p[K.ISLAND] ?: false,
+            persistentProgressEnabled = p[K.PERSISTENT_PROGRESS] ?: false,
             shakeToDraw = p[K.SHAKE_DRAW] ?: false,
             catEnabled = p[K.CAT_ENABLED] ?: false,
             catLimitMinutes = p[K.CAT_LIMIT] ?: 60,
             catPackages = p[K.CAT_PACKAGES] ?: "",
             catPackageLabels = p[K.CAT_LABELS] ?: "",
             practiceTab = p[K.PRACTICE_TAB] ?: 0,
-            completeEffect = enumOrDefault(p[K.FX_EFFECT], CompleteEffect.SHATTER),
-            completeSound = p[K.FX_SOUND] ?: true,
+            completeEffect = enumOrDefault(p[K.FX_EFFECT], CompleteEffect.NONE),
+            completeSound = p[K.FX_SOUND] ?: false,
             completeSoundMode = enumOrDefault(
                 p[K.FX_SOUND_MODE],
-                if (p[K.FX_SOUND] == false) CompleteSound.MUTE else CompleteSound.DEFAULT,
+                if (p[K.FX_SOUND] == true) CompleteSound.DEFAULT else CompleteSound.MUTE,
             ),
             fireworks = p[K.FIREWORKS] ?: false,
-            fireworksSound = p[K.FIREWORKS_SOUND] ?: true,
+            fireworksSound = p[K.FIREWORKS_SOUND] ?: false,
             heatmapSkin = enumOrDefault(p[K.HEATMAP_SKIN], HeatmapSkin.DEFAULT),
             omikujiPity = p[K.OMI_PITY] ?: 0,
             omikujiPityThreshold = p[K.OMI_THRESH] ?: 10,
@@ -332,6 +342,8 @@ class SettingsRepository(private val context: Context) {
             updateCheckCount = p[K.UPD_CHECK_COUNT] ?: 0,
             newVersionAvailable = p[K.UPD_NEW_VERSION],
             updateCheckResolved = p[K.UPD_CHECK_RESOLVED] ?: false,
+            onboardingDone = p[K.ONBOARDING_DONE] ?: false,
+            unlockedAchievements = p[K.UNLOCKED_ACHIEVEMENTS] ?: "",
         ).also { cached = it }
     }
 
@@ -350,6 +362,7 @@ class SettingsRepository(private val context: Context) {
     suspend fun setMotion(v: Boolean) = context.appDataStore.edit { it[K.MOTION] = v }
     suspend fun setPredictiveBack(v: Boolean) = context.appDataStore.edit { it[K.PREDICTIVE_BACK] = v }
     suspend fun setIslandEnabled(v: Boolean) = context.appDataStore.edit { it[K.ISLAND] = v }
+    suspend fun setPersistentProgressEnabled(v: Boolean) = context.appDataStore.edit { it[K.PERSISTENT_PROGRESS] = v }
     suspend fun setShakeToDraw(v: Boolean) = context.appDataStore.edit { it[K.SHAKE_DRAW] = v }
 
     /** 保存猫猫提醒设置（开关/每日时长/监控应用列表）。 */
@@ -377,6 +390,8 @@ class SettingsRepository(private val context: Context) {
     suspend fun setCacheMb(v: Int) = context.appDataStore.edit { it[K.CACHE_MB] = v }
     suspend fun setCacheDays(v: Int) = context.appDataStore.edit { it[K.CACHE_DAYS] = v }
     suspend fun setTaskWaterfall(v: Boolean) = context.appDataStore.edit { it[K.TASK_WATERFALL] = v }
+    suspend fun setOnboardingDone(v: Boolean) = context.appDataStore.edit { it[K.ONBOARDING_DONE] = v }
+    suspend fun setUnlockedAchievements(v: String) = context.appDataStore.edit { it[K.UNLOCKED_ACHIEVEMENTS] = v }
 
     /** 保存更新检测状态：当天请求次数、已发现的新版本、是否已得到确定结果（404=false，可当天再试）。 */
     suspend fun saveUpdateCheck(date: String, count: Int, newVersion: String?, resolved: Boolean) =
@@ -516,6 +531,7 @@ class SettingsRepository(private val context: Context) {
         s.githubOAuthClientId?.let { p[K.GH_OAUTH_CLIENT_ID] = it }
         s.githubAccessToken?.let { p[K.GH_ACCESS_TOKEN] = it }
         p[K.ISLAND] = s.islandEnabled
+        p[K.PERSISTENT_PROGRESS] = s.persistentProgressEnabled
         p[K.SHAKE_DRAW] = s.shakeToDraw
         p[K.CAT_ENABLED] = s.catEnabled
         p[K.CAT_LIMIT] = s.catLimitMinutes
@@ -532,6 +548,8 @@ class SettingsRepository(private val context: Context) {
         p[K.OMI_THRESH] = s.omikujiPityThreshold
         p[K.OMI_SOUND] = s.omikujiSound
         p[K.OMI_VIB] = s.omikujiVibrate
+        p[K.ONBOARDING_DONE] = s.onboardingDone
+        p[K.UNLOCKED_ACHIEVEMENTS] = s.unlockedAchievements
     }
 }
 

@@ -1,6 +1,8 @@
 package com.infinite.progress.data.pomodoro
 
 import android.os.SystemClock
+import com.infinite.progress.di.ServiceLocator
+import com.infinite.progress.util.IslandNotification
 import com.infinite.progress.ui.screen.pomodoro.PomodoroAdvance
 import com.infinite.progress.ui.screen.pomodoro.PomodoroConfig
 import com.infinite.progress.ui.screen.pomodoro.PomodoroCycle
@@ -100,6 +102,9 @@ class PomodoroController(
     private val _records = MutableStateFlow(sortedRecords())
     val records: StateFlow<List<PomodoroRecord>> = _records.asStateFlow()
 
+    /** 上次同步到灵动岛的状态签名：只在运行/暂停状态切换时 notify，绝不跟着 4Hz tick 刷新。 */
+    private var islandSignature: String? = null
+
     /**
      * 启动时的跨日校准：
      *  - 旧版本/首次运行（cycleResetDay<=0）：只记录当前逻辑日作为基准，**不回溯清零**，避免升级当天误伤正在进行的轮次；
@@ -124,6 +129,7 @@ class PomodoroController(
                 }
             }
         }
+        syncIsland()
     }
 
     private fun newId(): String = "pm_" + UUID.randomUUID().toString()
@@ -166,6 +172,50 @@ class PomodoroController(
     private fun push(now: Long = nowElapsedMs()) {
         _remaining.value = PomodoroTimer.remainingMs(session, now)
         _snapshot.value = buildSnapshot(now)
+        syncIsland()
+    }
+
+    /**
+     * 灵动岛实时活动（v2，id 1002）：运行 / 暂停态显示倒计时胶囊，空闲 / 结束 / 复位时取消。
+     * 只在「岛签名」变化时发通知（状态切换），tick 的 200ms 刷新绝不触发 notify。
+     */
+    private fun syncIsland() {
+        val ctx = runCatching { ServiceLocator.appContext }.getOrNull() ?: return
+        val enabled = runCatching { ServiceLocator.settingsRepository.cached.islandEnabled }.getOrDefault(false)
+        val status = session.status
+        val signature = when {
+            !enabled -> "off"
+            status == PomodoroStatus.RUNNING -> "run:${session.id}:${session.phase}:${session.endsAt}"
+            status == PomodoroStatus.PAUSED -> "pause:${session.id}:${session.phase}:${_remaining.value / 1000}"
+            else -> "idle"
+        }
+        if (signature == islandSignature) return
+        islandSignature = signature
+        runCatching {
+            if (!enabled || status == PomodoroStatus.IDLE) {
+                IslandNotification.cancelLive(ctx, IslandNotification.ID_POMODORO)
+            } else {
+                val remainMs = _remaining.value.coerceAtLeast(0L)
+                IslandNotification.showPomodoro(
+                    ctx = ctx,
+                    phaseLabel = phaseLabelOf(session.phase),
+                    endTimeMs = wallClockMs() + remainMs,
+                    remainingSeconds = ((remainMs + 999L) / 1000L).toInt(),
+                    running = status == PomodoroStatus.RUNNING,
+                )
+            }
+        }
+    }
+
+    /** 设置里打开灵动岛开关后立即按当前状态刷新一次岛通知（不改任何计时状态）。 */
+    fun syncIslandNow() {
+        synchronized(this) { syncIsland() }
+    }
+
+    private fun phaseLabelOf(phase: PomodoroPhase): String = when (phase) {
+        PomodoroPhase.FOCUS -> "专注"
+        PomodoroPhase.SHORT_BREAK -> "短休息"
+        PomodoroPhase.LONG_BREAK -> "长休息"
     }
 
     /**

@@ -45,6 +45,7 @@ import com.infinite.progress.di.ServiceLocator
 import com.infinite.progress.ui.icons.AppIcons
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.sqrt
 
@@ -177,8 +178,26 @@ private fun OmikujiWebView(page: String, dark: Boolean, onReady: (WebView) -> Un
     )
 }
 
-/** 网页 → 原生：震动反馈（网页里的「启用手机震动反馈」开关会调到这里）。 */
+/** 网页 → 原生：震动反馈 + 记录 3D 抽签结果到本地库供统计与成就使用。 */
 private class OmikujiBridge(private val ctx: Context) {
+    @JavascriptInterface
+    fun onDraw(id: String, level: String, stickNo: Int, message: String) {
+        val safeId = id.ifBlank { "omikuji_${System.currentTimeMillis()}" }
+        val draw = com.infinite.progress.data.model.OmikujiDraw(
+            id = safeId,
+            at = System.currentTimeMillis(),
+            level = level.ifBlank { "吉" },
+            message = message,
+            kind = "综合",
+            batch = 0,
+            stickNo = stickNo.coerceAtLeast(0),
+        )
+        com.infinite.progress.di.ServiceLocator.appScope.launch {
+            runCatching { com.infinite.progress.di.ServiceLocator.omikujiRepository.save(draw) }
+            runCatching { com.infinite.progress.ui.component.AchievementUnlockBus.checkNow() }
+        }
+    }
+
     @JavascriptInterface
     fun vibrate(csv: String) {
         runCatching {

@@ -16,6 +16,7 @@ object Routes {
     const val CAT_REMIND = "cat_remind"
     const val AGENT_PLUGINS = "agent_plugins"
     const val AGENT_PLUGIN_PANEL = "agent_plugin_panel"
+    const val ACHIEVEMENTS = "achievements"
 
     /** 任务详情二级页：`task_detail/{taskId}`。id 里若含特殊字符做一次 URI 编码。 */
     const val TASK_DETAIL = "task_detail"

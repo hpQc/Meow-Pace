@@ -59,6 +59,7 @@ import com.infinite.progress.ui.component.statusLabel
 import com.infinite.progress.ui.component.zh
 import com.infinite.progress.ui.icons.AppIcons
 import com.infinite.progress.ui.screen.celebrateIfTodayAllDone
+import com.infinite.progress.ui.screen.refreshPersistentProgressAfterTaskChange
 import com.infinite.progress.util.DateUtils
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -249,6 +250,7 @@ fun TaskDetailScreen(
                             scope.launch {
                                 repo.complete(t.id)
                                 celebrateIfTodayAllDone(repo, settingsRepo)
+                                refreshPersistentProgressAfterTaskChange()
                             }
                         },
                         shape = RoundedCornerShape(16.dp),
@@ -262,7 +264,10 @@ fun TaskDetailScreen(
                     Button(
                         onClick = {
                             if (t.planDate == DateUtils.today()) {
-                                scope.launch { repo.uncomplete(t.id) }
+                                scope.launch {
+                                    repo.uncomplete(t.id)
+                                    refreshPersistentProgressAfterTaskChange()
+                                }
                             } else {
                                 confirmUndo = true
                             }

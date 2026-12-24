@@ -15,6 +15,7 @@ import com.infinite.progress.data.parseModuleOrder
 import com.infinite.progress.di.ServiceLocator
 import com.infinite.progress.ui.screen.celebrateIfTodayAllDone
 import com.infinite.progress.ui.screen.createParsedTasks
+import com.infinite.progress.ui.screen.refreshPersistentProgressAfterTaskChange
 import com.infinite.progress.util.DateUtils
 import com.infinite.progress.util.ParsedTask
 import com.infinite.progress.util.span
@@ -203,11 +204,13 @@ class HomeViewModel : ViewModel() {
         repo.complete(id)
         loadStats()
         celebrateIfTodayAllDone(repo, settingsRepo)
+        refreshPersistentProgressAfterTaskChange()
     }
 
     fun uncomplete(id: String) = viewModelScope.launch {
         repo.uncomplete(id)
         loadStats()
+        refreshPersistentProgressAfterTaskChange()
     }
 
     fun restore(id: String) = viewModelScope.launch {

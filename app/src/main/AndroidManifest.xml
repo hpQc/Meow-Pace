@@ -6,6 +6,8 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Android 16 原生 Live Updates / 澎湃 OS 超级岛兼容试探（系统不认时自动退化为普通通知） -->
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
     <!-- 应用内「检查更新」下载 APK 后调用系统安装器 -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- 猫猫提醒：使用时长统计 + 在别的 App 前盖拦截层 -->
@@ -36,6 +38,7 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:launchMode="singleTop"
             android:theme="@style/Theme.InfiniteProgress.Splash"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
@@ -43,6 +46,21 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- 灵动岛实时活动通知的 Action 按钮（番茄钟暂停/继续、跳过、结束；节拍器播放/暂停；运动结束） -->
+        <receiver
+            android:name=".util.IslandActionReceiver"
+            android:exported="false" />
+
+        <!-- 早间首次解锁 / 约 08:30 定时短暂任务播报（零常驻保活，25 秒自动消失） -->
+        <receiver
+            android:name=".util.DailyBriefReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.USER_PRESENT" />
+                <action android:name="com.infinite.progress.action.MORNING_BRIEF" />
+            </intent-filter>
+        </receiver>
 
         <!-- 应用内更新：把下载好的 APK 共享给系统安装器 -->
         <provider
