@@ -84,6 +84,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil3.compose.AsyncImage
 import com.infinite.progress.data.GitHubProfile
+import com.infinite.progress.data.HiddenCheckinMarkerStyle
 import com.infinite.progress.data.HomeModule
 import com.infinite.progress.data.model.DayActivity
 import com.infinite.progress.data.model.StatsOverview
@@ -108,6 +109,8 @@ import com.infinite.progress.ui.nav.rememberTabLazyState
 import com.infinite.progress.ui.nav.rememberTabScrollState
 import com.infinite.progress.ui.theme.LocalMotionEnabled
 import com.infinite.progress.util.DateUtils
+import com.infinite.progress.util.parseHexColorOrNull
+import com.infinite.progress.di.ServiceLocator
 import java.time.LocalDate
 import kotlinx.coroutines.launch
 
@@ -131,6 +134,8 @@ fun HomeScreen(
     var heatTab by rememberSaveable { mutableIntStateOf(0) }
 
     val context = LocalContext.current
+    val appSettings by ServiceLocator.settingsRepository.settings
+        .collectAsStateWithLifecycle(initialValue = ServiceLocator.settingsRepository.cached)
     val frameworkStore = remember { HomeFrameworksStore.get(context.applicationContext) }
     val scope = rememberCoroutineScope()
     var homeView by remember { mutableStateOf(frameworkStore.cachedView) }
@@ -139,12 +144,26 @@ fun HomeScreen(
     LaunchedEffect(frameworkStore) {
         frameworkStore.view.collect { homeView = it }
     }
+    // 隐藏打卡总开关关闭时：若正停留在隐藏打卡视图，自动平滑回退到今日工作台（不报错、不删数据）。
+    LaunchedEffect(appSettings?.hiddenCheckinEnabled) {
+        if (appSettings?.hiddenCheckinEnabled == false && homeView == HomeView.HIDDEN_CHECKIN) {
+            runCatching { frameworkStore.setView(HomeView.WORKBENCH) }
+        }
+    }
+    // 主热力图标记要读隐藏打卡日志快照：进首页时刷新一次（无开启也只是一次本地全表查询）。
+    LaunchedEffect(Unit) {
+        runCatching { ServiceLocator.hiddenCheckinRepository.refresh() }
+    }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 840.dp
         val homeListState = rememberTabLazyState(Routes.HOME)
         val wideScroll = rememberTabScrollState(Routes.HOME)
-        val currentView = homeView
+        val currentView = if (homeView == HomeView.HIDDEN_CHECKIN && appSettings?.hiddenCheckinEnabled == false) {
+            HomeView.WORKBENCH
+        } else {
+            homeView
+        }
         when (currentView) {
             null -> Unit
             HomeView.WORKBENCH -> {
@@ -269,7 +288,7 @@ fun HomeScreen(
                     }
                 }
             }
-            HomeView.SOP, HomeView.PEST_SWOT, HomeView.FOUR_P -> {
+            HomeView.SOP, HomeView.PEST_SWOT, HomeView.FOUR_P, HomeView.HIDDEN_CHECKIN -> {
                 HomeFrameworksPanel(
                     view = currentView,
                     store = frameworkStore,
@@ -298,6 +317,7 @@ fun HomeScreen(
                 current = homeView ?: HomeView.WORKBENCH,
                 onSelect = { selected -> scope.launch { frameworkStore.setView(selected) } },
                 onDismiss = { viewMenuOpen = false },
+                hiddenCheckinEnabled = appSettings?.hiddenCheckinEnabled == true,
             )
         }
 
@@ -532,6 +552,20 @@ private fun LinkGitHubDialog(
 @Composable
 private fun HeatmapStack(ui: HomeUiState, tab: Int, onTabChange: (Int) -> Unit) {
     val motion = LocalMotionEnabled.current
+    val hmSettings by ServiceLocator.settingsRepository.settings
+        .collectAsStateWithLifecycle(initialValue = ServiceLocator.settingsRepository.cached)
+    val hiddenLogs by ServiceLocator.hiddenCheckinRepository.logs.collectAsStateWithLifecycle()
+    // 主热力图隐藏打卡标记：仅在 hiddenCheckinEnabled && hiddenCheckinShowOnMainHeatmap 时绘制（隐藏语义一致）。
+    val hs = hmSettings
+    val hiddenMarkerOn = hs?.hiddenCheckinEnabled == true && hs.hiddenCheckinShowOnMainHeatmap
+    val hiddenMarkerDates: Set<String> = if (hiddenMarkerOn) hiddenLogs.map { it.date }.toSet() else emptySet()
+    val hiddenMarkerStyle = hs?.hiddenCheckinMarkerStyle ?: HiddenCheckinMarkerStyle.OUTLINE
+    val checkinBaseColor = if (hs?.heatmapUseCustomColor == true) {
+        parseHexColorOrNull(hs.heatmapCustomColorHex)
+    } else null
+    val hiddenMarkerColor = if (hs?.hiddenCheckinMarkerUseCustomColor == true) {
+        parseHexColorOrNull(hs.hiddenCheckinMarkerCustomColorHex)
+    } else null
     val tabs = listOf(
         Triple("打卡", ui.heatmap, "已完成" to "项"),
         Triple("练习", ui.practiceDays, "已练习" to "分钟"),
@@ -587,6 +621,11 @@ private fun HeatmapStack(ui: HomeUiState, tab: Int, onTabChange: (Int) -> Unit) 
                         days = t.second,
                         todayPrefix = t.third.first,
                         todayUnit = t.third.second,
+                        markerDates = if (idx == 0) hiddenMarkerDates else emptySet(),
+                        markerStyle = hiddenMarkerStyle,
+                        showMarkerLegend = false,
+                        customBaseColor = if (idx == 0) checkinBaseColor else null,
+                        markerColorOverride = if (idx == 0) hiddenMarkerColor else null,
                     )
                 }
             }

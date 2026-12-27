@@ -13,6 +13,7 @@ import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import com.infinite.progress.di.ServiceLocator
 import com.infinite.progress.util.CatWatchService
 import com.infinite.progress.util.DailyBriefReceiver
+import com.infinite.progress.util.EveningBriefReceiver
 import kotlinx.coroutines.launch
 import okio.Path.Companion.toOkioPath
 
@@ -53,6 +54,11 @@ class InfiniteApp : Application(), SingletonImageLoader.Factory {
                 runCatching {
                     if (s.islandEnabled) DailyBriefReceiver.scheduleNext(this@InfiniteApp)
                     else DailyBriefReceiver.cancel(this@InfiniteApp)
+                }
+                // 晚间任务提醒：开关打开时排 20:00–22:00 内的省电闹钟，关闭时取消（零常驻）。
+                runCatching {
+                    if (s.eveningBriefEnabled) EveningBriefReceiver.scheduleNext(this@InfiniteApp, s.eveningBriefTime)
+                    else EveningBriefReceiver.cancel(this@InfiniteApp)
                 }
             }
         }

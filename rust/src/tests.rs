@@ -1048,7 +1048,7 @@ fn import_migrates_tally_and_pomodoro_daily_tables() {
 fn framework_state_and_sop_tables_roundtrip() {
     use crate::model::{SopItem, SopLog};
     let c = fresh();
-    assert_eq!(crate::db::CURRENT_SCHEMA, 18);
+    assert_eq!(crate::db::CURRENT_SCHEMA, 19);
     assert!(db::framework_is_empty(&c).unwrap());
 
     db::framework_state_set(&c, "quadrants", r#"{"pest_p":"政策"}"#).unwrap();
@@ -1145,4 +1145,280 @@ fn pomodoro_daily_uses_four_am_logical_day() {
         v.map(|r| r.unwrap()).collect()
     };
     assert_eq!(rows, vec!["2026-12-10".to_string()]);
+}
+
+/// v18 → v19：新增 diary_entry / hidden_checkin_item / hidden_checkin_log 三张表；
+/// 只用 CREATE TABLE IF NOT EXISTS，不 DROP，老数据（task 等）完整保留，可重入。
+#[test]
+fn migration_v18_to_v19_adds_diary_and_hidden_checkin_tables_and_keeps_old_data() {
+    let c = fresh(); // 当前是 v19
+    // 模拟 v18 老库：去掉 v19 才有的三张表，user_version 退回 18
+    c.execute_batch(
+        "DROP TABLE diary_entry;
+         DROP TABLE hidden_checkin_item;
+         DROP TABLE hidden_checkin_log;
+         PRAGMA user_version = 18;",
+    )
+    .unwrap();
+    // v18 时代就有的老数据
+    db::upsert_task(&c, &sample("old-task")).unwrap();
+    db::framework_state_set(&c, "old-key", "old-value").unwrap();
+    let old_count: i64 = c.query_row("SELECT COUNT(*) FROM task", [], |r| r.get(0)).unwrap();
+    assert_eq!(old_count, 1);
+
+    db::migrate(&c).unwrap();
+    let v: i32 = c.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+    assert_eq!(v, db::CURRENT_SCHEMA);
+    assert_eq!(v, 19);
+
+    // 老数据原样保留
+    let tasks = db::query_tasks(&c, &TaskQuery::default()).unwrap().items;
+    assert!(tasks.iter().any(|t| t.id == "old-task"), "v19 迁移不得丢老任务");
+    assert_eq!(
+        db::framework_state_get(&c, "old-key").unwrap().as_deref(),
+        Some("old-value")
+    );
+
+    // 新表已建好且可用
+    let n: i64 = c
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN
+               ('diary_entry','hidden_checkin_item','hidden_checkin_log')",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(n, 3);
+    db::upsert_diary_entry(
+        &c,
+        &crate::model::DiaryEntry {
+            id: "d1".into(),
+            date: "2026-12-10".into(),
+            title: "标题".into(),
+            content: "内容".into(),
+            created_at: 1,
+            updated_at: 1,
+        },
+    )
+    .unwrap();
+    assert_eq!(db::list_diary_entries(&c).unwrap().len(), 1);
+
+    // 可重入：再跑一次 migrate 不报错
+    db::migrate(&c).unwrap();
+    assert_eq!(db::list_diary_entries(&c).unwrap().len(), 1);
+}
+
+/// v19 日记 CRUD：按日期倒序 + 按日期查 + 更新 + 删除。
+#[test]
+fn diary_crud_and_query_by_date() {
+    use crate::model::DiaryEntry;
+    let c = fresh();
+    let e1 = DiaryEntry {
+        id: "d1".into(),
+        date: "2026-12-01".into(),
+        title: "第一天".into(),
+        content: "今天很平静".into(),
+        created_at: 100,
+        updated_at: 100,
+    };
+    let e2 = DiaryEntry {
+        id: "d2".into(),
+        date: "2026-12-03".into(),
+        title: "".into(),
+        content: "补记一条".into(),
+        created_at: 200,
+        updated_at: 200,
+    };
+    db::upsert_diary_entry(&c, &e1).unwrap();
+    db::upsert_diary_entry(&c, &e2).unwrap();
+
+    let all = db::list_diary_entries(&c).unwrap();
+    assert_eq!(all.len(), 2);
+    assert_eq!(all[0].id, "d2", "按日期倒序，最新的在前");
+    assert_eq!(all[1].id, "d1");
+
+    let on_day = db::list_diary_entries_on(&c, "2026-12-01").unwrap();
+    assert_eq!(on_day.len(), 1);
+    assert_eq!(on_day[0].title, "第一天");
+    assert!(db::list_diary_entries_on(&c, "2026-01-01").unwrap().is_empty());
+
+    // 编辑：同 id upsert 覆盖内容与日期，不新增行
+    db::upsert_diary_entry(
+        &c,
+        &DiaryEntry {
+            date: "2026-12-02".into(),
+            content: "改过的内容".into(),
+            updated_at: 300,
+            ..e1.clone()
+        },
+    )
+    .unwrap();
+    let all2 = db::list_diary_entries(&c).unwrap();
+    assert_eq!(all2.len(), 2);
+    let updated = all2.iter().find(|x| x.id == "d1").unwrap();
+    assert_eq!(updated.content, "改过的内容");
+    assert_eq!(updated.date, "2026-12-02");
+    assert_eq!(updated.updated_at, 300);
+
+    db::delete_diary_entry(&c, "d1").unwrap();
+    assert_eq!(db::list_diary_entries(&c).unwrap().len(), 1);
+}
+
+/// v19 隐藏打卡：项目 CRUD、普通打卡、补打卡、最近一次打卡、按年汇总、删记录、级联删项目。
+#[test]
+fn hidden_checkin_crud_backfill_last_log_and_days() {
+    use crate::model::{HiddenCheckinItem, HiddenCheckinLog};
+    let c = fresh();
+    let item = HiddenCheckinItem {
+        id: "h1".into(),
+        title: "起飞记录".into(),
+        note: "私密".into(),
+        sort: 1,
+        created_at: 50,
+        archived: false,
+    };
+    db::upsert_hidden_checkin_item(&c, &item).unwrap();
+    let items = db::list_hidden_checkin_items(&c).unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].title, "起飞记录");
+    assert!(!items[0].archived);
+
+    // 今日打卡
+    db::save_hidden_checkin_log(
+        &c,
+        &HiddenCheckinLog {
+            id: "l1".into(),
+            item_id: "h1".into(),
+            date: "2026-12-10".into(),
+            timestamp: 1_000,
+            note: "".into(),
+        },
+    )
+    .unwrap();
+    // 补打卡：任意过去逻辑日 + 指定时间戳
+    db::save_hidden_checkin_log(
+        &c,
+        &HiddenCheckinLog {
+            id: "l2".into(),
+            item_id: "h1".into(),
+            date: "2026-11-01".into(),
+            timestamp: 500,
+            note: "补".into(),
+        },
+    )
+    .unwrap();
+    // 同一天再打一次：按年汇总 count=2
+    db::save_hidden_checkin_log(
+        &c,
+        &HiddenCheckinLog {
+            id: "l3".into(),
+            item_id: "h1".into(),
+            date: "2026-12-10".into(),
+            timestamp: 2_000,
+            note: "".into(),
+        },
+    )
+    .unwrap();
+
+    let logs = db::list_hidden_checkin_logs(&c, "h1", "0000-01-01", "9999-12-31").unwrap();
+    assert_eq!(logs.len(), 3);
+    assert_eq!(logs[0].id, "l3", "按 timestamp 倒序");
+    let only = db::list_hidden_checkin_logs(&c, "h1", "2026-12-10", "2026-12-10").unwrap();
+    assert_eq!(only.len(), 2);
+
+    let last = db::last_hidden_checkin_log(&c, "h1").unwrap().unwrap();
+    assert_eq!(last.id, "l3");
+    assert!(db::last_hidden_checkin_log(&c, "nobody").unwrap().is_none());
+
+    let days = db::hidden_checkin_days(&c, 2026).unwrap();
+    assert_eq!(days.len(), 2);
+    let dec10 = days.iter().find(|d| d.date == "2026-12-10").unwrap();
+    assert_eq!(dec10.count, 2);
+    assert_eq!(dec10.level, level_for_count(2));
+    assert_eq!(days.iter().find(|d| d.date == "2026-11-01").unwrap().count, 1);
+    assert!(db::hidden_checkin_days(&c, 2025).unwrap().is_empty());
+
+    // 删除单条误打卡记录
+    db::delete_hidden_checkin_log(&c, "l1").unwrap();
+    assert_eq!(db::list_hidden_checkin_logs(&c, "h1", "0000-01-01", "9999-12-31").unwrap().len(), 2);
+
+    // 编辑项目
+    db::upsert_hidden_checkin_item(&c, &HiddenCheckinItem { title: "新标题".into(), ..item.clone() }).unwrap();
+    assert_eq!(db::list_hidden_checkin_items(&c).unwrap()[0].title, "新标题");
+
+    // 删除项目级联清掉它的全部打卡记录
+    db::delete_hidden_checkin_item(&c, "h1").unwrap();
+    assert!(db::list_hidden_checkin_items(&c).unwrap().is_empty());
+    assert!(db::list_hidden_checkin_logs(&c, "h1", "0000-01-01", "9999-12-31").unwrap().is_empty());
+}
+
+/// v19：导出 data.json 含日记与隐藏打卡；zip 导出 → 清空 → 导入能完整恢复。
+#[test]
+fn export_import_carries_diary_and_hidden_checkin() {
+    use crate::model::{DiaryEntry, HiddenCheckinItem, HiddenCheckinLog};
+    let dir = std::env::temp_dir();
+    let stamp = uuid::Uuid::new_v4();
+    let db_path = dir.join(format!("ip-v19-{stamp}.db")).to_string_lossy().to_string();
+    let zip_path = dir.join(format!("ip-v19-{stamp}.zip")).to_string_lossy().to_string();
+    let scratch = dir.to_string_lossy().to_string();
+
+    let conn = db::open(&db_path).unwrap();
+    db::upsert_diary_entry(
+        &conn,
+        &DiaryEntry {
+            id: "dd".into(),
+            date: "2026-12-10".into(),
+            title: "日记".into(),
+            content: "正文".into(),
+            created_at: 1,
+            updated_at: 2,
+        },
+    )
+    .unwrap();
+    db::upsert_hidden_checkin_item(
+        &conn,
+        &HiddenCheckinItem {
+            id: "hh".into(),
+            title: "习惯".into(),
+            note: "".into(),
+            sort: 0,
+            created_at: 1,
+            archived: false,
+        },
+    )
+    .unwrap();
+    db::save_hidden_checkin_log(
+        &conn,
+        &HiddenCheckinLog {
+            id: "hl".into(),
+            item_id: "hh".into(),
+            date: "2026-12-10".into(),
+            timestamp: 99,
+            note: "".into(),
+        },
+    )
+    .unwrap();
+
+    let json = export::dump_all_json(&conn).unwrap();
+    assert!(json.contains("\"diaryEntries\""));
+    assert!(json.contains("\"hiddenCheckinItems\""));
+    assert!(json.contains("\"hiddenCheckinLogs\""));
+    assert!(json.contains("\"dd\""));
+    assert!(json.contains("\"hl\""));
+
+    export::export(&db_path, &zip_path, "{}").unwrap();
+    db::clear_all(&conn).unwrap();
+    assert!(db::list_diary_entries(&conn).unwrap().is_empty());
+    assert!(db::list_hidden_checkin_items(&conn).unwrap().is_empty());
+
+    export::import(&conn, &zip_path, &scratch).unwrap();
+    assert_eq!(db::list_diary_entries(&conn).unwrap().len(), 1);
+    assert_eq!(db::list_hidden_checkin_items(&conn).unwrap().len(), 1);
+    assert_eq!(
+        db::list_hidden_checkin_logs(&conn, "hh", "0000-01-01", "9999-12-31").unwrap().len(),
+        1
+    );
+
+    let _ = std::fs::remove_file(&db_path);
+    let _ = std::fs::remove_file(&zip_path);
 }

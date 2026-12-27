@@ -263,6 +263,23 @@ object AppIcons {
         }
     }
 
+    /** 展开的书本：打卡页顶栏「记日记」入口（左右两页对称折线 + 中缝竖线 + 极简书页横线）。 */
+    val BookOpen: ImageVector by lazy {
+        lineIcon("BookOpen") {
+            // 左页
+            moveTo(12f, 6.5f); lineTo(4f, 4.5f); lineTo(4f, 18f); lineTo(12f, 20f)
+            // 右页
+            moveTo(12f, 6.5f); lineTo(20f, 4.5f); lineTo(20f, 18f); lineTo(12f, 20f)
+            // 中缝竖线
+            moveTo(12f, 6.5f); lineTo(12f, 20f)
+            // 书页横线（左右各两条，对称）
+            moveTo(6.5f, 8.4f); lineTo(9.5f, 9.15f)
+            moveTo(6.5f, 11.4f); lineTo(9.5f, 12.15f)
+            moveTo(17.5f, 8.4f); lineTo(14.5f, 9.15f)
+            moveTo(17.5f, 11.4f); lineTo(14.5f, 12.15f)
+        }
+    }
+
     val Delete: ImageVector by lazy {
         lineIcon("Delete") {
             moveTo(4f, 7f); lineTo(20f, 7f)

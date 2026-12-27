@@ -2,7 +2,9 @@ package com.infinite.progress.di
 
 import android.content.Context
 import com.infinite.progress.data.DebugConfig
+import com.infinite.progress.data.DiaryRepository
 import com.infinite.progress.data.ExportImportManager
+import com.infinite.progress.data.HiddenCheckinRepository
 import com.infinite.progress.data.agent.AgentPluginAudit
 import com.infinite.progress.data.agent.AgentPluginBridge
 import com.infinite.progress.data.agent.AgentPluginStore
@@ -57,6 +59,10 @@ object ServiceLocator {
     lateinit var agentPluginAudit: AgentPluginAudit
         private set
     lateinit var agentPluginBridge: AgentPluginBridge
+        private set
+    lateinit var diaryRepository: DiaryRepository
+        private set
+    lateinit var hiddenCheckinRepository: HiddenCheckinRepository
         private set
 
     /** 番茄钟控制器：App 级单例，页面销毁不影响计时（第一版 7 节 / 第二版 4.3）。 */
@@ -125,6 +131,8 @@ object ServiceLocator {
         agentPluginStore = AgentPluginStore(app)
         agentPluginAudit = AgentPluginAudit()
         agentPluginBridge = AgentPluginBridge(taskRepository, agentPluginAudit)
+        diaryRepository = DiaryRepository(appScope)
+        hiddenCheckinRepository = HiddenCheckinRepository(appScope)
         // 番茄钟控制器延迟到数据库打开后再创建（见 ensurePomodoro / AppBootstrap）。
     }
 }

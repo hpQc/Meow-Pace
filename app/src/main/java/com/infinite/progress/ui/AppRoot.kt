@@ -36,6 +36,7 @@ import com.infinite.progress.ui.component.LocalCompleteFx
 import com.infinite.progress.ui.component.OnboardingOverlay
 import com.infinite.progress.ui.component.TaskActionOverlayHost
 import com.infinite.progress.ui.component.TaskDetailOverlayHost
+import com.infinite.progress.ui.screen.diary.DiaryEditOverlayHost
 import com.infinite.progress.ui.screen.practice.PracticeStatsOverlayHost
 import com.infinite.progress.ui.screen.settings.LanShareOverlayHost
 import com.infinite.progress.data.CompleteSound
@@ -98,6 +99,8 @@ fun AppRoot() {
                     TaskDetailOverlayHost()
                     // 「文本加任务 / 新建·编辑任务」的容器变换浮层（全局挂载）。
                     TaskActionOverlayHost()
+                    // 日记编辑浮层（「更多 → 日记」与任务页「记日记」共用同一个）。
+                    DiaryEditOverlayHost()
                     // 局域网分享 / 接收的容器变换浮层（全局挂载）。
                     LanShareOverlayHost()
                     // 练习页统计浮层（节拍器 / 运动「统计与热力图」）：全局顶层挂载，

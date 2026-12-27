@@ -110,4 +110,22 @@ object NativeBridge {
     /** 读取 [from, to] 的 SOP 打卡记录 JSON（日历图按月统计用）。 */
     external fun sopListLogs(from: String, to: String): String
     external fun sopSaveLog(logJson: String)
+
+    // 日记（schema v19）：diary_entry
+    external fun diaryList(): String
+    external fun diaryListByDate(date: String): String
+    external fun diaryUpsert(entryJson: String)
+    external fun diaryDelete(id: String)
+
+    // 隐藏打卡（schema v19）：hidden_checkin_item / hidden_checkin_log
+    external fun hiddenCheckinList(): String
+    external fun hiddenCheckinUpsert(itemJson: String)
+    external fun hiddenCheckinDelete(id: String)
+    external fun hiddenCheckinLogs(itemId: String, from: String, to: String): String
+    external fun hiddenCheckinSaveLog(logJson: String)
+    external fun hiddenCheckinDeleteLog(id: String)
+    /** 某项目最后一次打卡记录 JSON；没有则返回空串。 */
+    external fun hiddenCheckinLastLog(itemId: String): String
+    /** 某年每日打卡汇总 JSON（List<DayActivity>，供独立热力图与主热力图标记）。 */
+    external fun hiddenCheckinDays(year: Int): String
 }

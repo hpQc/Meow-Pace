@@ -42,6 +42,7 @@ private data class MoreEntry(
 
 private val MoreEntries = listOf(
     MoreEntry("omikuji", "每日抽签", "摇一摇竹筒，看看今天的签", AppIcons.Omikuji, Routes.OMIKUJI),
+    MoreEntry("diary", "日记", "记录每天的心情与故事", AppIcons.Edit, Routes.DIARY),
     MoreEntry("settings", "设置", "外观、动效、数据与缓存", AppIcons.Settings, Routes.SETTINGS),
     MoreEntry("data", "数据", "看看现在存了些什么", AppIcons.Database, Routes.DATA),
     MoreEntry("pomodoro", "番茄闹钟", "专注计时与休息节奏", AppIcons.Timer, Routes.POMODORO),

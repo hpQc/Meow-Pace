@@ -60,6 +60,17 @@ enum class HeatmapSkin(val label: String) {
     KOKKORO_STAMP("可可萝签到纸"),
 }
 
+/** 隐藏打卡在主热力图上的标记外观：描边 / 角标点 / 符号（小菱形）。 */
+@Serializable
+enum class HiddenCheckinMarkerStyle(val label: String) {
+    OUTLINE("描边"),
+    DOT("角标点"),
+    DIAMOND("符号"),
+}
+
+/** 晚间任务提醒可选时间（20:00–22:00 窗口内）。 */
+val EVENING_BRIEF_TIME_OPTIONS: List<String> = listOf("20:00", "20:30", "21:00", "21:30", "22:00")
+
 /** 完成任务音效：默认合成短音 / 可可萝盖章声 / 静音。与热力图皮肤相互独立选择。 */
 @Serializable
 enum class CompleteSound(val label: String) {
@@ -79,6 +90,8 @@ data class Settings(
     val motionEnabled: Boolean = true,
     /** 预测式返回（返回手势可预览上一页）；关闭后返回是普通切换。 */
     val predictiveBackEnabled: Boolean = true,
+    /** 屏幕方向锁定：默认开启（手机等窄屏锁竖屏；平板 / 展开折叠屏等宽屏自动允许旋转）。 */
+    val orientationLockEnabled: Boolean = true,
     val homeModuleOverview: Boolean = true,
     val homeModuleToday: Boolean = true,
     val homeModuleHeatmap: Boolean = true,
@@ -145,6 +158,28 @@ data class Settings(
     val fireworksSound: Boolean = false,
     /** 热力图皮肤（默认 / 可可萝签到纸）。 */
     val heatmapSkin: HeatmapSkin = HeatmapSkin.DEFAULT,
+    /** 平常打卡主热力图：是否使用自定义颜色（false = 跟随主题色）。 */
+    val heatmapUseCustomColor: Boolean = false,
+    /** 平常打卡主热力图自定义 Hex 色值。 */
+    val heatmapCustomColorHex: String = "#2E7D32",
+    /** 首页「隐藏打卡」视图开关：关闭仅隐藏入口，已有记录不受影响。 */
+    val hiddenCheckinEnabled: Boolean = false,
+    /** 隐藏打卡独立热力图：是否使用自定义颜色（false = 跟随主题色）。 */
+    val hiddenCheckinHeatmapUseCustomColor: Boolean = false,
+    /** 隐藏打卡独立热力图自定义 Hex 色值。 */
+    val hiddenCheckinHeatmapCustomColorHex: String = "#7B1FA2",
+    /** 是否把隐藏打卡记录标记叠加到主任务热力图上（需 hiddenCheckinEnabled 同时开启）。 */
+    val hiddenCheckinShowOnMainHeatmap: Boolean = false,
+    /** 主热力图上的隐藏打卡标记外观。 */
+    val hiddenCheckinMarkerStyle: HiddenCheckinMarkerStyle = HiddenCheckinMarkerStyle.OUTLINE,
+    /** 主热力图隐藏打卡标记：是否使用自定义颜色（false = 跟随主题色）。 */
+    val hiddenCheckinMarkerUseCustomColor: Boolean = false,
+    /** 主热力图隐藏打卡标记自定义 Hex 色值。 */
+    val hiddenCheckinMarkerCustomColorHex: String = "#C2185B",
+    /** 晚间任务提醒开关（20:00–22:00 间触发一次，常驻 5 分钟的灵动岛通知）。 */
+    val eveningBriefEnabled: Boolean = true,
+    /** 晚间任务提醒时间，HH:mm（可选 20:00 / 20:30 / 21:00 / 21:30 / 22:00）。 */
+    val eveningBriefTime: String = "21:00",
     /** 抽签保底计数、保底阈值、音效/震动。 */
     val omikujiPity: Int = 0,
     val omikujiPityThreshold: Int = 10,
@@ -210,6 +245,7 @@ class SettingsRepository(private val context: Context) {
         val MONET = booleanPreferencesKey("monet_enabled")
         val MOTION = booleanPreferencesKey("motion_enabled")
         val PREDICTIVE_BACK = booleanPreferencesKey("predictive_back_enabled")
+        val ORIENTATION_LOCK = booleanPreferencesKey("orientation_lock_enabled")
         val MOD_OVERVIEW = booleanPreferencesKey("home_module_overview")
         val MOD_TODAY = booleanPreferencesKey("home_module_today")
         val MOD_HEATMAP = booleanPreferencesKey("home_module_heatmap")
@@ -259,6 +295,17 @@ class SettingsRepository(private val context: Context) {
         val FIREWORKS = booleanPreferencesKey("fireworks")
         val FIREWORKS_SOUND = booleanPreferencesKey("fireworks_sound")
         val HEATMAP_SKIN = stringPreferencesKey("heatmap_skin")
+        val HEATMAP_USE_CUSTOM_COLOR = booleanPreferencesKey("heatmap_use_custom_color")
+        val HEATMAP_CUSTOM_COLOR_HEX = stringPreferencesKey("heatmap_custom_color_hex")
+        val HIDDEN_CHECKIN_ENABLED = booleanPreferencesKey("hidden_checkin_enabled")
+        val HIDDEN_CHECKIN_HEATMAP_USE_CUSTOM_COLOR = booleanPreferencesKey("hidden_checkin_heatmap_use_custom_color")
+        val HIDDEN_CHECKIN_HEATMAP_CUSTOM_COLOR_HEX = stringPreferencesKey("hidden_checkin_heatmap_custom_color_hex")
+        val HIDDEN_CHECKIN_MAIN_MARKER = booleanPreferencesKey("hidden_checkin_show_on_main_heatmap")
+        val HIDDEN_CHECKIN_MARKER_STYLE = stringPreferencesKey("hidden_checkin_marker_style")
+        val HIDDEN_CHECKIN_MARKER_USE_CUSTOM_COLOR = booleanPreferencesKey("hidden_checkin_marker_use_custom_color")
+        val HIDDEN_CHECKIN_MARKER_CUSTOM_COLOR_HEX = stringPreferencesKey("hidden_checkin_marker_custom_color_hex")
+        val EVENING_BRIEF_ENABLED = booleanPreferencesKey("evening_brief_enabled")
+        val EVENING_BRIEF_TIME = stringPreferencesKey("evening_brief_time")
         val OMI_PITY = intPreferencesKey("omikuji_pity")
         val OMI_THRESH = intPreferencesKey("omikuji_pity_threshold")
         val OMI_SOUND = booleanPreferencesKey("omikuji_sound")
@@ -286,6 +333,7 @@ class SettingsRepository(private val context: Context) {
             monetEnabled = p[K.MONET] ?: false,
             motionEnabled = p[K.MOTION] ?: true,
             predictiveBackEnabled = p[K.PREDICTIVE_BACK] ?: true,
+            orientationLockEnabled = p[K.ORIENTATION_LOCK] ?: true,
             homeModuleOverview = p[K.MOD_OVERVIEW] ?: true,
             homeModuleToday = p[K.MOD_TODAY] ?: true,
             homeModuleHeatmap = p[K.MOD_HEATMAP] ?: true,
@@ -334,6 +382,20 @@ class SettingsRepository(private val context: Context) {
             fireworks = p[K.FIREWORKS] ?: false,
             fireworksSound = p[K.FIREWORKS_SOUND] ?: false,
             heatmapSkin = enumOrDefault(p[K.HEATMAP_SKIN], HeatmapSkin.DEFAULT),
+            heatmapUseCustomColor = p[K.HEATMAP_USE_CUSTOM_COLOR] ?: false,
+            heatmapCustomColorHex = p[K.HEATMAP_CUSTOM_COLOR_HEX]?.takeIf { it.isNotBlank() } ?: "#2E7D32",
+            hiddenCheckinEnabled = p[K.HIDDEN_CHECKIN_ENABLED] ?: false,
+            hiddenCheckinHeatmapUseCustomColor = p[K.HIDDEN_CHECKIN_HEATMAP_USE_CUSTOM_COLOR] ?: false,
+            hiddenCheckinHeatmapCustomColorHex = p[K.HIDDEN_CHECKIN_HEATMAP_CUSTOM_COLOR_HEX]?.takeIf { it.isNotBlank() } ?: "#7B1FA2",
+            hiddenCheckinShowOnMainHeatmap = p[K.HIDDEN_CHECKIN_MAIN_MARKER] ?: false,
+            hiddenCheckinMarkerStyle = enumOrDefault(
+                p[K.HIDDEN_CHECKIN_MARKER_STYLE],
+                HiddenCheckinMarkerStyle.OUTLINE,
+            ),
+            hiddenCheckinMarkerUseCustomColor = p[K.HIDDEN_CHECKIN_MARKER_USE_CUSTOM_COLOR] ?: false,
+            hiddenCheckinMarkerCustomColorHex = p[K.HIDDEN_CHECKIN_MARKER_CUSTOM_COLOR_HEX]?.takeIf { it.isNotBlank() } ?: "#C2185B",
+            eveningBriefEnabled = p[K.EVENING_BRIEF_ENABLED] ?: true,
+            eveningBriefTime = p[K.EVENING_BRIEF_TIME] ?: "21:00",
             omikujiPity = p[K.OMI_PITY] ?: 0,
             omikujiPityThreshold = p[K.OMI_THRESH] ?: 10,
             omikujiSound = p[K.OMI_SOUND] ?: true,
@@ -361,6 +423,7 @@ class SettingsRepository(private val context: Context) {
     suspend fun setMonet(v: Boolean) = context.appDataStore.edit { it[K.MONET] = v }
     suspend fun setMotion(v: Boolean) = context.appDataStore.edit { it[K.MOTION] = v }
     suspend fun setPredictiveBack(v: Boolean) = context.appDataStore.edit { it[K.PREDICTIVE_BACK] = v }
+    suspend fun setOrientationLockEnabled(on: Boolean) = context.appDataStore.edit { it[K.ORIENTATION_LOCK] = on }
     suspend fun setIslandEnabled(v: Boolean) = context.appDataStore.edit { it[K.ISLAND] = v }
     suspend fun setPersistentProgressEnabled(v: Boolean) = context.appDataStore.edit { it[K.PERSISTENT_PROGRESS] = v }
     suspend fun setShakeToDraw(v: Boolean) = context.appDataStore.edit { it[K.SHAKE_DRAW] = v }
@@ -381,6 +444,30 @@ class SettingsRepository(private val context: Context) {
         it[K.FX_SOUND] = v != CompleteSound.MUTE
     }
     suspend fun setHeatmapSkin(v: HeatmapSkin) = context.appDataStore.edit { it[K.HEATMAP_SKIN] = v.name }
+    suspend fun setHeatmapUseCustomColor(v: Boolean) =
+        context.appDataStore.edit { it[K.HEATMAP_USE_CUSTOM_COLOR] = v }
+    suspend fun setHeatmapCustomColorHex(hex: String) =
+        context.appDataStore.edit { it[K.HEATMAP_CUSTOM_COLOR_HEX] = hex.trim().uppercase() }
+    suspend fun setHiddenCheckinEnabled(v: Boolean) =
+        context.appDataStore.edit { it[K.HIDDEN_CHECKIN_ENABLED] = v }
+    suspend fun setHiddenCheckinHeatmapUseCustomColor(v: Boolean) =
+        context.appDataStore.edit { it[K.HIDDEN_CHECKIN_HEATMAP_USE_CUSTOM_COLOR] = v }
+    suspend fun setHiddenCheckinHeatmapCustomColorHex(hex: String) =
+        context.appDataStore.edit { it[K.HIDDEN_CHECKIN_HEATMAP_CUSTOM_COLOR_HEX] = hex.trim().uppercase() }
+    suspend fun setHiddenCheckinShowOnMainHeatmap(v: Boolean) =
+        context.appDataStore.edit { it[K.HIDDEN_CHECKIN_MAIN_MARKER] = v }
+    suspend fun setHiddenCheckinMarkerStyle(v: HiddenCheckinMarkerStyle) =
+        context.appDataStore.edit { it[K.HIDDEN_CHECKIN_MARKER_STYLE] = v.name }
+    suspend fun setHiddenCheckinMarkerUseCustomColor(v: Boolean) =
+        context.appDataStore.edit { it[K.HIDDEN_CHECKIN_MARKER_USE_CUSTOM_COLOR] = v }
+    suspend fun setHiddenCheckinMarkerCustomColorHex(hex: String) =
+        context.appDataStore.edit { it[K.HIDDEN_CHECKIN_MARKER_CUSTOM_COLOR_HEX] = hex.trim().uppercase() }
+    suspend fun setEveningBriefEnabled(v: Boolean) =
+        context.appDataStore.edit { it[K.EVENING_BRIEF_ENABLED] = v }
+    suspend fun setEveningBriefTime(v: String) =
+        context.appDataStore.edit {
+            it[K.EVENING_BRIEF_TIME] = if (v in EVENING_BRIEF_TIME_OPTIONS) v else "21:00"
+        }
     suspend fun setFireworks(v: Boolean) = context.appDataStore.edit { it[K.FIREWORKS] = v }
     suspend fun setFireworksSound(v: Boolean) = context.appDataStore.edit { it[K.FIREWORKS_SOUND] = v }
     suspend fun setOmikujiPity(v: Int) = context.appDataStore.edit { it[K.OMI_PITY] = v }
@@ -499,6 +586,7 @@ class SettingsRepository(private val context: Context) {
         p[K.MONET] = s.monetEnabled
         p[K.MOTION] = s.motionEnabled
         p[K.PREDICTIVE_BACK] = s.predictiveBackEnabled
+        p[K.ORIENTATION_LOCK] = s.orientationLockEnabled
         p[K.MOD_OVERVIEW] = s.homeModuleOverview
         p[K.MOD_TODAY] = s.homeModuleToday
         p[K.MOD_HEATMAP] = s.homeModuleHeatmap
@@ -544,6 +632,17 @@ class SettingsRepository(private val context: Context) {
         p[K.FIREWORKS] = s.fireworks
         p[K.FIREWORKS_SOUND] = s.fireworksSound
         p[K.HEATMAP_SKIN] = s.heatmapSkin.name
+        p[K.HEATMAP_USE_CUSTOM_COLOR] = s.heatmapUseCustomColor
+        p[K.HEATMAP_CUSTOM_COLOR_HEX] = s.heatmapCustomColorHex
+        p[K.HIDDEN_CHECKIN_ENABLED] = s.hiddenCheckinEnabled
+        p[K.HIDDEN_CHECKIN_HEATMAP_USE_CUSTOM_COLOR] = s.hiddenCheckinHeatmapUseCustomColor
+        p[K.HIDDEN_CHECKIN_HEATMAP_CUSTOM_COLOR_HEX] = s.hiddenCheckinHeatmapCustomColorHex
+        p[K.HIDDEN_CHECKIN_MAIN_MARKER] = s.hiddenCheckinShowOnMainHeatmap
+        p[K.HIDDEN_CHECKIN_MARKER_STYLE] = s.hiddenCheckinMarkerStyle.name
+        p[K.HIDDEN_CHECKIN_MARKER_USE_CUSTOM_COLOR] = s.hiddenCheckinMarkerUseCustomColor
+        p[K.HIDDEN_CHECKIN_MARKER_CUSTOM_COLOR_HEX] = s.hiddenCheckinMarkerCustomColorHex
+        p[K.EVENING_BRIEF_ENABLED] = s.eveningBriefEnabled
+        p[K.EVENING_BRIEF_TIME] = s.eveningBriefTime
         p[K.OMI_PITY] = s.omikujiPity
         p[K.OMI_THRESH] = s.omikujiPityThreshold
         p[K.OMI_SOUND] = s.omikujiSound

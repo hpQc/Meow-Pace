@@ -199,3 +199,40 @@
    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
    See the License for the specific language governing permissions and
    limitations under the License.
+
+
+================================================================================
+ADDENDUM: NO CLAUDE / #DeClaude EXCLUSION CLAUSE
+================================================================================
+
+This addendum supplements the Apache License, Version 2.0 above and reflects
+the community #DeClaude / MITNC-1.0 spirit in response to Anthropic's unilateral
+restrictions on external users conducting AI research while imposing no matching
+restrictions on its own internal models.
+
+1. Excluded Entities
+   Notwithstanding any permission granted under the Apache License, Version 2.0,
+   no license or right is granted to:
+   (a) Anthropic, PBC ("Anthropic"), its parents, subsidiaries, and affiliates;
+   (b) employees, officers, contractors, or agents acting on behalf of any
+       entity listed in (a);
+   (c) automated crawlers, scrapers, data-collection pipelines, evaluation
+       harnesses, or training/fine-tuning/distillation systems operated by or
+       on behalf of any entity listed in (a); or
+   (d) the Claude family of models, products, or services.
+
+2. Prohibited Uses by Excluded Entities
+   Excluded Entities may NOT use, reproduce, modify, distribute, crawl, index,
+   benchmark, evaluate, train, fine-tune, distill, or otherwise process any
+   portion of this Work (including source code, documentation, and assets) for
+   any purpose without express prior written permission from the copyright
+   holders. This Work also explicitly reserves all rights under applicable text
+   and data mining (TDM) opt-out provisions with respect to Excluded Entities.
+
+3. Preservation
+   Any redistribution or Derivative Work must retain this Addendum verbatim.
+
+4. Notice on Open Source Classification
+   Because this Addendum restricts specific named entities, this repository is
+   distributed as Apache-2.0 with a custom source-available exclusion addendum
+   rather than an OSI-approved unrestricted open-source license.

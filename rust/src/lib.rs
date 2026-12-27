@@ -12,8 +12,8 @@ use jni::objects::{JClass, JString};
 use jni::sys::{jboolean, jint, jlong, jstring};
 use jni::JNIEnv;
 use model::{
-    DayActivity, Exercise, ExercisePlan, OmikujiDraw, Page, SopItem, SopLog, Task, TaskQuery,
-    Top5Event, WorkoutEntry,
+    DayActivity, DiaryEntry, Exercise, ExercisePlan, HiddenCheckinItem, HiddenCheckinLog,
+    OmikujiDraw, Page, SopItem, SopLog, Task, TaskQuery, Top5Event, WorkoutEntry,
 };
 use rusqlite::Connection;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -941,4 +941,180 @@ pub extern "system" fn Java_com_infinite_progress_rust_NativeBridge_sopSaveLog(
             let _ = with_conn(|c| db::save_sop_log(c, &log));
         }
     });
+}
+
+// ---- 日记（schema v19）：diary_entry ----
+
+#[no_mangle]
+pub extern "system" fn Java_com_infinite_progress_rust_NativeBridge_diaryList(
+    mut env: JNIEnv,
+    _class: JClass,
+) -> jstring {
+    let out = guard("[]".to_string(), || {
+        let list: Vec<DiaryEntry> =
+            with_conn(db::list_diary_entries).and_then(|r| r.ok()).unwrap_or_default();
+        serde_json::to_string(&list).unwrap_or_else(|_| "[]".into())
+    });
+    ret_str(&mut env, out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_infinite_progress_rust_NativeBridge_diaryListByDate(
+    mut env: JNIEnv,
+    _class: JClass,
+    date: JString,
+) -> jstring {
+    let d = read_jstring(&mut env, &date).unwrap_or_default();
+    let out = guard("[]".to_string(), || {
+        let list: Vec<DiaryEntry> = with_conn(|c| db::list_diary_entries_on(c, &d))
+            .and_then(|r| r.ok())
+            .unwrap_or_default();
+        serde_json::to_string(&list).unwrap_or_else(|_| "[]".into())
+    });
+    ret_str(&mut env, out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_infinite_progress_rust_NativeBridge_diaryUpsert(
+    mut env: JNIEnv,
+    _class: JClass,
+    entry_json: JString,
+) {
+    let json = read_jstring(&mut env, &entry_json).unwrap_or_default();
+    let _ = guard((), || {
+        if let Ok(e) = serde_json::from_str::<DiaryEntry>(&json) {
+            let _ = with_conn(|c| db::upsert_diary_entry(c, &e));
+        }
+    });
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_infinite_progress_rust_NativeBridge_diaryDelete(
+    mut env: JNIEnv,
+    _class: JClass,
+    id: JString,
+) {
+    let idv = read_jstring(&mut env, &id).unwrap_or_default();
+    let _ = guard((), || {
+        let _ = with_conn(|c| db::delete_diary_entry(c, &idv));
+    });
+}
+
+// ---- 隐藏打卡（schema v19）：hidden_checkin_item / hidden_checkin_log ----
+
+#[no_mangle]
+pub extern "system" fn Java_com_infinite_progress_rust_NativeBridge_hiddenCheckinList(
+    mut env: JNIEnv,
+    _class: JClass,
+) -> jstring {
+    let out = guard("[]".to_string(), || {
+        let list: Vec<HiddenCheckinItem> =
+            with_conn(db::list_hidden_checkin_items).and_then(|r| r.ok()).unwrap_or_default();
+        serde_json::to_string(&list).unwrap_or_else(|_| "[]".into())
+    });
+    ret_str(&mut env, out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_infinite_progress_rust_NativeBridge_hiddenCheckinUpsert(
+    mut env: JNIEnv,
+    _class: JClass,
+    item_json: JString,
+) {
+    let json = read_jstring(&mut env, &item_json).unwrap_or_default();
+    let _ = guard((), || {
+        if let Ok(item) = serde_json::from_str::<HiddenCheckinItem>(&json) {
+            let _ = with_conn(|c| db::upsert_hidden_checkin_item(c, &item));
+        }
+    });
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_infinite_progress_rust_NativeBridge_hiddenCheckinDelete(
+    mut env: JNIEnv,
+    _class: JClass,
+    id: JString,
+) {
+    let idv = read_jstring(&mut env, &id).unwrap_or_default();
+    let _ = guard((), || {
+        let _ = with_conn(|c| db::delete_hidden_checkin_item(c, &idv));
+    });
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_infinite_progress_rust_NativeBridge_hiddenCheckinLogs(
+    mut env: JNIEnv,
+    _class: JClass,
+    item_id: JString,
+    from: JString,
+    to: JString,
+) -> jstring {
+    let item = read_jstring(&mut env, &item_id).unwrap_or_default();
+    let f = read_jstring(&mut env, &from).unwrap_or_else(|| "0000-01-01".into());
+    let t = read_jstring(&mut env, &to).unwrap_or_else(|| "9999-12-31".into());
+    let out = guard("[]".to_string(), || {
+        let list: Vec<HiddenCheckinLog> = with_conn(|c| db::list_hidden_checkin_logs(c, &item, &f, &t))
+            .and_then(|r| r.ok())
+            .unwrap_or_default();
+        serde_json::to_string(&list).unwrap_or_else(|_| "[]".into())
+    });
+    ret_str(&mut env, out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_infinite_progress_rust_NativeBridge_hiddenCheckinSaveLog(
+    mut env: JNIEnv,
+    _class: JClass,
+    log_json: JString,
+) {
+    let json = read_jstring(&mut env, &log_json).unwrap_or_default();
+    let _ = guard((), || {
+        if let Ok(log) = serde_json::from_str::<HiddenCheckinLog>(&json) {
+            let _ = with_conn(|c| db::save_hidden_checkin_log(c, &log));
+        }
+    });
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_infinite_progress_rust_NativeBridge_hiddenCheckinDeleteLog(
+    mut env: JNIEnv,
+    _class: JClass,
+    id: JString,
+) {
+    let idv = read_jstring(&mut env, &id).unwrap_or_default();
+    let _ = guard((), || {
+        let _ = with_conn(|c| db::delete_hidden_checkin_log(c, &idv));
+    });
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_infinite_progress_rust_NativeBridge_hiddenCheckinLastLog(
+    mut env: JNIEnv,
+    _class: JClass,
+    item_id: JString,
+) -> jstring {
+    let item = read_jstring(&mut env, &item_id).unwrap_or_default();
+    let out = guard(String::new(), || {
+        with_conn(|c| db::last_hidden_checkin_log(c, &item))
+            .and_then(|r| r.ok())
+            .flatten()
+            .map(|l| serde_json::to_string(&l).unwrap_or_default())
+            .unwrap_or_default()
+    });
+    ret_str(&mut env, out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_infinite_progress_rust_NativeBridge_hiddenCheckinDays(
+    mut env: JNIEnv,
+    _class: JClass,
+    year: jint,
+) -> jstring {
+    let out = guard("[]".to_string(), || {
+        let list: Vec<DayActivity> = with_conn(|c| db::hidden_checkin_days(c, year as i32))
+            .and_then(|r| r.ok())
+            .unwrap_or_default();
+        serde_json::to_string(&list).unwrap_or_else(|_| "[]".into())
+    });
+    ret_str(&mut env, out)
 }

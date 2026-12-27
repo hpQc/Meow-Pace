@@ -396,3 +396,47 @@ pub struct SopLog {
     #[serde(default)]
     pub at: i64,
 }
+
+/// 日记条目（schema v19）：按逻辑日（YYYY-MM-DD，04:00 日切）归档。
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct DiaryEntry {
+    pub id: String,
+    pub date: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub content: String,
+    #[serde(default)]
+    pub created_at: i64,
+    #[serde(default)]
+    pub updated_at: i64,
+}
+
+/// 隐藏打卡项目（schema v19）。仅本机存储，不出现在任务 / 首页待办 / 热力图流里。
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct HiddenCheckinItem {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub note: String,
+    #[serde(default)]
+    pub sort: i64,
+    #[serde(default)]
+    pub created_at: i64,
+    #[serde(default)]
+    pub archived: bool,
+}
+
+/// 隐藏打卡记录（schema v19）：date 为逻辑日 YYYY-MM-DD，timestamp 为实际 / 补签时间戳。
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct HiddenCheckinLog {
+    pub id: String,
+    pub item_id: String,
+    pub date: String,
+    pub timestamp: i64,
+    #[serde(default)]
+    pub note: String,
+}

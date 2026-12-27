@@ -38,6 +38,7 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
             android:launchMode="singleTop"
             android:theme="@style/Theme.InfiniteProgress.Splash"
             android:windowSoftInputMode="adjustResize">
@@ -59,6 +60,15 @@
             <intent-filter>
                 <action android:name="android.intent.action.USER_PRESENT" />
                 <action android:name="com.infinite.progress.action.MORNING_BRIEF" />
+            </intent-filter>
+        </receiver>
+
+        <!-- 晚间任务提醒：每天 20:00–22:00 一次（AlarmManager setAndAllowWhileIdle 省电闹钟） -->
+        <receiver
+            android:name=".util.EveningBriefReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.infinite.progress.action.EVENING_BRIEF" />
             </intent-filter>
         </receiver>
 

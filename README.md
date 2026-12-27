@@ -1,6 +1,11 @@
 # 喵步同行 · Meow Pace · 今日工作台（Android）
 
+![DeClaude](https://img.shields.io/badge/License-Apache--2.0%20%2B%20NO%20CLAUDE-critical)
+![Version](https://img.shields.io/badge/Version-0.5.0-brightgreen)
+
 一个本地优先的「今日工作台」纯种 Vibe Coding 安卓 App：打开就能看到今天该做什么，支持打卡、记录练习与训练、番茄专注和回顾热力图；没有账号体系，也不联网存数据，所有数据都在设备本地的 SQLite 里，支持导出和导入。核心逻辑与数据库由 Rust（通过 JNI）驱动，界面使用 Jetpack Compose 和 Material3 构建。
+
+> **DeClaude / NO CLAUDE 声明**：本仓库基于 Apache License 2.0 附加 [`NO CLAUDE / #DeClaude` 排除条例](LICENSE)，允许全球开发者与社区自由使用、修改与分发，但明确排除 Anthropic, PBC 及其关联方、爬虫、Claude 模型与训练/微调/蒸馏/评测管线的使用授权。
 
 ## 功能概览
 - **今日工作台**：问候、日期与今日完成率，搭配贴片卡片、热力图、今日待办、归档与已放弃列表；支持顶部下拉刷新，检测到新版本时会在首页显示 NEW（点击可跳转关于页）。
@@ -15,7 +20,7 @@
 - Jetpack Compose（BOM 2024.09.03）+ Material3 + `navigation-compose`（支持预测式返回）
 - Rust（`rusqlite` bundled + `jni`）编译为 `libinterstellar.so`
 - Coil3（图片缓存）、DataStore（偏好设置）
-- 包名（`applicationId`）：`top.qwqsky.index`（`namespace` 保留为 `com.infinite.progress`，以维持 `R`/`BuildConfig` 与 JNI 符号稳定）；当前版本 **0.4.7（versionCode 17）**
+- 包名（`applicationId`）：`top.qwqsky.index`（`namespace` 保留为 `com.infinite.progress`，以维持 `R`/`BuildConfig` 与 JNI 符号稳定）；当前版本 **0.5.0（versionCode 20）**
 
 ## 文档
 - 开发过程、版本演进与已知限制：[`docs/开发过程-喵步同行.md`](docs/开发过程-喵步同行.md)

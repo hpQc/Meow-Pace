@@ -38,6 +38,9 @@ object IslandNotification {
     /** 常驻进度通知渠道：IMPORTANCE_DEFAULT，静默、无震动、不显示角标。 */
     const val CHANNEL_PROGRESS_ID = "island_progress_v2"
 
+    /** 晚间任务提醒渠道：IMPORTANCE_HIGH，常驻 5 分钟、可划掉。 */
+    const val CHANNEL_EVENING_ID = "island_evening_v1"
+
     // 各模块独立 notification id，互不覆盖。
     /** 常驻进度通知 id：独立于灵动岛实时活动 1002–1004。 */
     const val ID_PERSISTENT_PROGRESS = 1001
@@ -45,11 +48,16 @@ object IslandNotification {
     const val ID_METRONOME = 1003
     const val ID_WORKOUT = 1004
     const val ID_BRIEF = 1005
+    /** 晚间任务提醒（20:00–22:00 每天一次，常驻 5 分钟、可划掉）。 */
+    const val ID_EVENING_BRIEF = 1006
 
     private val LIVE_IDS = intArrayOf(ID_POMODORO, ID_METRONOME, ID_WORKOUT)
 
     /** 短暂提醒 25 秒后自动消失。 */
     private const val BRIEF_TIMEOUT_MS = 25_000L
+
+    /** 晚间任务提醒常驻 5 分钟。 */
+    private const val EVENING_TIMEOUT_MS = 5 * 60_000L
 
     /** 三条实时活动通知展开态左侧的大图标：首次生成后缓存在内存。 */
     @Volatile
@@ -60,6 +68,7 @@ object IslandNotification {
     private const val RC_OPEN_METRONOME = 7102
     private const val RC_OPEN_WORKOUT = 7103
     private const val RC_OPEN_PROGRESS = 7104
+    private const val RC_OPEN_EVENING = 7105
     private const val RC_POMODORO_TOGGLE = 7201
     private const val RC_POMODORO_SKIP = 7202
     private const val RC_POMODORO_FINISH = 7203
@@ -103,6 +112,20 @@ object IslandNotification {
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL_PROGRESS_ID, "常驻进度通知", NotificationManager.IMPORTANCE_DEFAULT).apply {
                 description = "在通知栏静默显示今日任务完成进度条（不占灵动岛）"
+                setShowBadge(false)
+                setSound(null, null)
+                enableVibration(false)
+            },
+        )
+    }
+
+    fun ensureEveningChannel(ctx: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
+        if (nm.getNotificationChannel(CHANNEL_EVENING_ID) != null) return
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL_EVENING_ID, "晚间任务提醒", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "每天晚上提醒一次今日未做与明日待办（常驻 5 分钟，可直接划掉）"
                 setShowBadge(false)
                 setSound(null, null)
                 enableVibration(false)
@@ -268,6 +291,42 @@ object IslandNotification {
     }
 
     /**
+     * 晚间任务提醒（id 1006）：常驻 5 分钟、用户可直接划掉。
+     * 折叠态显示数量摘要「未做 X 项 · 明日 Y 项」；展开态用 InboxStyle 列出具体任务标题
+     * （今日未做严格不含 daily == true；条目过多截断并提示「…等共 N 项」）。
+     * 同时附 Android 16 Live Updates 的短文本与小米 miui.focus.* extras 兼容。
+     */
+    fun showEveningBrief(ctx: Context, stats: EveningBriefStats) {
+        ensureEveningChannel(ctx)
+        val title = "晚间任务提醒"
+        val summary = stats.summary
+
+        val inbox = NotificationCompat.InboxStyle()
+            .setBigContentTitle(title)
+            .setSummaryText(summary)
+            .addLine("今日未做 ${stats.todayUndone.size} 项（不含每日必做）")
+        eveningBriefLines(stats.todayUndone.map { it.title }).forEach { inbox.addLine("· $it") }
+        inbox.addLine("明日待办 ${stats.tomorrowTodo.size} 项")
+        eveningBriefLines(stats.tomorrowTodo.map { it.title }).forEach { inbox.addLine("· $it") }
+
+        val b = NotificationCompat.Builder(ctx, CHANNEL_EVENING_ID)
+            .setSmallIcon(R.drawable.ic_stat_maobu)
+            .setContentTitle(title)
+            .setContentText(summary)
+            .setStyle(inbox)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            // 常驻 5 分钟；不是 ongoing，用户可以直接划掉。
+            .setTimeoutAfter(EVENING_TIMEOUT_MS)
+            .setOngoing(false)
+            .setAutoCancel(true)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setContentIntent(eveningContentIntent(ctx))
+            .addExtras(eveningExtras(title, summary))
+        notify(ctx, ID_EVENING_BRIEF, b.build())
+    }
+
+    /**
      * 旧签名兼容：不再把「今日完成多少」永久常驻霸占灵动岛，改为短暂的今日提醒。
      */
     @Suppress("UNUSED_PARAMETER")
@@ -353,7 +412,8 @@ object IslandNotification {
     /** 取消所有 island 通知：常驻进度 1001 + 实时活动三条 1002–1004 + 短暂提醒 1005。 */
     fun cancelAll(ctx: Context) {
         val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
-        (listOf(ID_PERSISTENT_PROGRESS) + LIVE_IDS.toList() + ID_BRIEF).forEach { runCatching { nm.cancel(it) } }
+        (listOf(ID_PERSISTENT_PROGRESS) + LIVE_IDS.toList() + ID_BRIEF + ID_EVENING_BRIEF)
+            .forEach { runCatching { nm.cancel(it) } }
     }
 
     // ------------------------------------------------------------------ 内部工具
@@ -366,6 +426,20 @@ object IslandNotification {
         return PendingIntent.getActivity(
             ctx,
             requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
+    /** 点击晚间提醒通知 → 打开 App 任务页（打 EXTRA_OPEN_TASKS 由 MainActivity 转成导航信号）。 */
+    private fun eveningContentIntent(ctx: Context): PendingIntent {
+        val intent = Intent(ctx, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EveningBriefReceiver.EXTRA_OPEN_TASKS, true)
+        }
+        return PendingIntent.getActivity(
+            ctx,
+            RC_OPEN_EVENING,
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
@@ -403,6 +477,27 @@ object IslandNotification {
             putString("miui.focus.extra_param_v2", focusParam)
             putBoolean("miui.focus.show", true)
             putBoolean("android.requestPromotedOngoing", true)
+            putString("android.shortCriticalText", short)
+        }
+    }
+
+    /** 晚间提醒（非 ongoing）的 extras：小米 miui.focus.* 兜底 + Android 16 shortCriticalText。 */
+    private fun eveningExtras(title: String, content: String): Bundle {
+        val short = "晚间提醒"
+        val focusParam = buildString {
+            append("{\"business\":\"maobu_tongxing\",\"type\":\"brief\",")
+            append("\"title\":\"").append(escape(title)).append("\",")
+            append("\"content\":\"").append(escape(content)).append("\",")
+            append("\"isShowHighlight\":true,\"enableFloat\":true,")
+            append("\"isShowMiuiNotification\":true,")
+            append("\"smallIslandArea\":{\"title\":\"").append(escape(short)).append("\"},")
+            append("\"bigIslandArea\":{\"title\":\"").append(escape(title)).append("\",")
+            append("\"content\":\"").append(escape(content)).append("\"}}")
+        }
+        return Bundle().apply {
+            putString("miui.focus.param", focusParam)
+            putString("miui.focus.extra_param_v2", focusParam)
+            putBoolean("miui.focus.show", true)
             putString("android.shortCriticalText", short)
         }
     }

@@ -87,6 +87,8 @@ import com.infinite.progress.data.HomeModule
 import com.infinite.progress.data.CompleteEffect
 import com.infinite.progress.data.CompleteSound
 import com.infinite.progress.data.HeatmapSkin
+import com.infinite.progress.data.HiddenCheckinMarkerStyle
+import com.infinite.progress.data.EVENING_BRIEF_TIME_OPTIONS
 import com.infinite.progress.data.NightMode
 import com.infinite.progress.data.Settings
 import com.infinite.progress.data.ThemeColorPreset
@@ -94,6 +96,7 @@ import com.infinite.progress.data.ThemeMode
 import com.infinite.progress.data.parseModuleOrder
 import com.infinite.progress.ui.component.CatPermissionRow
 import com.infinite.progress.ui.component.FxSound
+import com.infinite.progress.ui.component.HeatmapColorSettingBlock
 import com.infinite.progress.ui.component.SettingSliderRow
 import com.infinite.progress.ui.component.SettingSwitchRow
 import com.infinite.progress.ui.component.SettingsGroup
@@ -196,9 +199,11 @@ fun SettingsScreen(
                     )
                 }
             }
+            item { EveningBriefGroup(s, vm) }
             item { PermissionsAndLimitsGroup() }
             item { GitHubAccountGroup(s, vm) }
             item { HomeModuleGroup(s, vm) }
+            item { HiddenCheckinGroup(s, vm) }
             item {
                 SettingsGroup("数据") {
                     Text(
@@ -349,6 +354,12 @@ private fun AppearanceGroup(s: Settings, vm: SettingsViewModel) {
             checked = s.taskWaterfall,
             onChange = vm::setTaskWaterfall,
         )
+        SettingSwitchRow(
+            label = "锁定竖屏方向",
+            subtitle = "默认开启，避免手机误旋转；平板或展开折叠屏等宽屏设备自动允许旋转",
+            checked = s.orientationLockEnabled,
+            onChange = vm::setOrientationLockEnabled,
+        )
         Text(
             "主题配色",
             style = MaterialTheme.typography.bodyLarge,
@@ -394,6 +405,15 @@ private fun AppearanceGroup(s: Settings, vm: SettingsViewModel) {
                 )
             }
         }
+        Spacer(Modifier.height(8.dp))
+        HeatmapColorSettingBlock(
+            title = "平常打卡热力图颜色",
+            useCustom = s.heatmapUseCustomColor,
+            hexValue = s.heatmapCustomColorHex,
+            themePreviewColor = MaterialTheme.colorScheme.primary,
+            onUseCustomChange = vm::setHeatmapUseCustomColor,
+            onHexChange = vm::setHeatmapCustomColorHex,
+        )
     }
 }
 
@@ -532,6 +552,87 @@ private fun HomeModuleGroup(s: Settings, vm: SettingsViewModel) {
                     Text(m.label, Modifier.weight(1f))
                     Switch(checked = checked, onCheckedChange = null, enabled = enabled)
                 }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun EveningBriefGroup(s: Settings, vm: SettingsViewModel) {
+    SettingsGroup("晚间任务提醒") {
+        SettingSwitchRow(
+            label = "晚间任务提醒",
+            subtitle = "每天 20:00–22:00 之间提醒一次：今日未做（不含每日必做）与明日待办；灵动岛通知常驻 5 分钟，可直接划掉。",
+            checked = s.eveningBriefEnabled,
+            onChange = vm::setEveningBriefEnabled,
+        )
+        if (s.eveningBriefEnabled) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                EVENING_BRIEF_TIME_OPTIONS.forEach { t ->
+                    FilterChip(
+                        selected = s.eveningBriefTime == t,
+                        onClick = { vm.setEveningBriefTime(t) },
+                        label = { Text(t) },
+                    )
+                }
+            }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "到点由省电闹钟触发（非精确，无需额外权限），同一天只弹一次",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = { vm.previewEveningBrief() }) { Text("立即预览测试") }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun HiddenCheckinGroup(s: Settings, vm: SettingsViewModel) {
+    SettingsGroup("隐藏打卡") {
+        SettingSwitchRow(
+            label = "隐藏打卡",
+            subtitle = "开启后首页视图切换里出现「隐藏打卡」。关闭仅隐藏入口，已有记录不受影响。",
+            checked = s.hiddenCheckinEnabled,
+            onChange = vm::setHiddenCheckinEnabled,
+        )
+        if (s.hiddenCheckinEnabled) {
+            HeatmapColorSettingBlock(
+                title = "隐藏打卡热力图颜色",
+                useCustom = s.hiddenCheckinHeatmapUseCustomColor,
+                hexValue = s.hiddenCheckinHeatmapCustomColorHex,
+                themePreviewColor = MaterialTheme.colorScheme.primary,
+                onUseCustomChange = vm::setHiddenCheckinHeatmapUseCustomColor,
+                onHexChange = vm::setHiddenCheckinHeatmapCustomColorHex,
+            )
+            SettingSwitchRow(
+                label = "标记到主热力图",
+                subtitle = "把隐藏打卡记录叠加标记到首页的打卡热力图上（关闭「隐藏打卡」时自动不显示）。",
+                checked = s.hiddenCheckinShowOnMainHeatmap,
+                onChange = vm::setHiddenCheckinShowOnMainHeatmap,
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                HiddenCheckinMarkerStyle.entries.forEach { st ->
+                    FilterChip(
+                        selected = s.hiddenCheckinMarkerStyle == st,
+                        onClick = { vm.setHiddenCheckinMarkerStyle(st) },
+                        label = { Text(st.label) },
+                    )
+                }
+            }
+            if (s.hiddenCheckinShowOnMainHeatmap) {
+                HeatmapColorSettingBlock(
+                    title = "标记主热力图颜色",
+                    useCustom = s.hiddenCheckinMarkerUseCustomColor,
+                    hexValue = s.hiddenCheckinMarkerCustomColorHex,
+                    themePreviewColor = MaterialTheme.colorScheme.secondary,
+                    onUseCustomChange = vm::setHiddenCheckinMarkerUseCustomColor,
+                    onHexChange = vm::setHiddenCheckinMarkerCustomColorHex,
+                )
             }
         }
     }

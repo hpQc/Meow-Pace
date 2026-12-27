@@ -57,6 +57,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import com.infinite.progress.data.AppJson
 import com.infinite.progress.data.DebugConfig
 import com.infinite.progress.data.appDataStore
+import com.infinite.progress.di.ServiceLocator
 import com.infinite.progress.rust.NativeBridge
 import com.infinite.progress.ui.component.ContainerTransformOverlay
 import com.infinite.progress.ui.component.ScrollToTopEffect
@@ -88,6 +89,7 @@ import kotlinx.serialization.encodeToString
 /** 主页可切换的四个视图。 */
 enum class HomeView(val label: String, val subtitle: String) {
     WORKBENCH("今日工作台", "原有首页内容"),
+    HIDDEN_CHECKIN("私密打卡", "隐藏的习惯记录"),
     SOP("SOP", "标准作业流程"),
     PEST_SWOT("PEST / SWOT", "宏观环境与战略分析"),
     FOUR_P("4P", "营销组合面板"),
@@ -395,6 +397,7 @@ class HomeFrameworksStore(private val context: Context) {
 
 private fun homeViewIcon(v: HomeView): ImageVector = when (v) {
     HomeView.WORKBENCH -> AppIcons.Home
+    HomeView.HIDDEN_CHECKIN -> AppIcons.CheckCircle
     HomeView.SOP -> AppIcons.Checklist
     HomeView.PEST_SWOT -> AppIcons.Star
     HomeView.FOUR_P -> AppIcons.Bolt
@@ -407,6 +410,7 @@ fun HomeViewSwitchOverlay(
     current: HomeView,
     onSelect: (HomeView) -> Unit,
     onDismiss: () -> Unit,
+    hiddenCheckinEnabled: Boolean = false,
 ) {
     ContainerTransformOverlay(origin = origin, onDismiss = onDismiss) { maxHeight, close ->
         Column(
@@ -424,6 +428,8 @@ fun HomeViewSwitchOverlay(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             HomeView.entries.forEach { v ->
+                // 隐藏打卡总开关关闭时，视图切换列表不展示它的入口（数据不受影响）。
+                if (v == HomeView.HIDDEN_CHECKIN && !hiddenCheckinEnabled) return@forEach
                 val selected = v == current
                 Surface(
                     onClick = {
@@ -547,6 +553,11 @@ fun HomeFrameworksPanel(
     }
     var quadrantEdit by remember { mutableStateOf<QuadrantEditTarget?>(null) }
     var sopDelete by remember { mutableStateOf<SopDeleteConfirm?>(null) }
+    // 私密打卡的新建 / 编辑与删除确认浮层：和 quadrantEdit / sopDelete 一样提到滚动容器外层 Box 渲染。
+    var hiddenEditor by remember { mutableStateOf<HiddenItemEditorTarget?>(null) }
+    var hiddenDelete by remember { mutableStateOf<HiddenDeleteTarget?>(null) }
+    var hiddenLogDelete by remember { mutableStateOf<HiddenLogDeleteTarget?>(null) }
+    val hiddenRepo = remember { ServiceLocator.hiddenCheckinRepository }
 
     val panelScrollState = rememberTabScrollState("home_${view.name}")
     ScrollToTopEffect(panelScrollState)
@@ -583,6 +594,11 @@ fun HomeFrameworksPanel(
                             quadrantEdit = QuadrantEditTarget(def, initial, origin)
                         },
                     )
+                    HomeView.HIDDEN_CHECKIN -> HiddenCheckinPanel(
+                        onEditorRequest = { hiddenEditor = it },
+                        onDeleteRequest = { hiddenDelete = it },
+                        onDeleteLogRequest = { hiddenLogDelete = it },
+                    )
                     HomeView.WORKBENCH -> Unit
                 }
             }
@@ -618,6 +634,39 @@ fun HomeFrameworksPanel(
                         )
                     }
                     onDataChange(next)
+                },
+            )
+        }
+
+        // 私密打卡：新建 / 编辑项目浮层 + 删除确认浮层（必须在 verticalScroll 外的本层 Box 里渲染）。
+        hiddenEditor?.let { target ->
+            HiddenItemEditorOverlay(
+                target = target,
+                onDismiss = { hiddenEditor = null },
+                onSave = { item ->
+                    scope.launch { runCatching { hiddenRepo.upsertItem(item) } }
+                    hiddenEditor = null
+                },
+                nextSort = target.nextSort,
+            )
+        }
+        hiddenDelete?.let { target ->
+            HiddenDeleteConfirmOverlay(
+                target = target,
+                onDismiss = { hiddenDelete = null },
+                onConfirm = {
+                    scope.launch { runCatching { hiddenRepo.deleteItem(target.item.id) } }
+                    hiddenDelete = null
+                },
+            )
+        }
+        hiddenLogDelete?.let { target ->
+            HiddenLogDeleteConfirmOverlay(
+                target = target,
+                onDismiss = { hiddenLogDelete = null },
+                onConfirm = {
+                    scope.launch { runCatching { hiddenRepo.deleteLog(target.log.id) } }
+                    hiddenLogDelete = null
                 },
             )
         }

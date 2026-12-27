@@ -5,7 +5,7 @@ use chrono::{Days, NaiveDate};
 use rusqlite::{params, params_from_iter, types::Value, Connection, OptionalExtension, Result};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub const CURRENT_SCHEMA: i32 = 18;
+pub const CURRENT_SCHEMA: i32 = 19;
 
 pub(crate) const SCHEMA_V1: &str = r#"
 CREATE TABLE IF NOT EXISTS task (
@@ -349,6 +349,44 @@ pub fn migrate(conn: &Connection) -> Result<()> {
         )?;
         recompute_all_daily_tallies(conn)?;
         conn.execute_batch("PRAGMA user_version = 18;")?;
+    }
+    if v < 19 {
+        // v19：新增「日记」与「隐藏打卡」两组表。全部 CREATE TABLE IF NOT EXISTS / CREATE INDEX，
+        // 绝不 DROP，升级保留所有老数据（老库只有 v1..v18 的表，不受影响）。
+        //   diary_entry：按逻辑日（YYYY-MM-DD，04:00 日切）归档的日记；
+        //   hidden_checkin_item：隐藏打卡的「习惯项目」；
+        //   hidden_checkin_log：每次打卡记录（date 逻辑日 / timestamp 实际或补签时间戳）。
+        conn.execute_batch(
+            "BEGIN;
+             CREATE TABLE IF NOT EXISTS diary_entry (
+               id TEXT PRIMARY KEY,
+               date TEXT NOT NULL,
+               title TEXT NOT NULL DEFAULT '',
+               content TEXT NOT NULL,
+               created_at INTEGER NOT NULL,
+               updated_at INTEGER NOT NULL
+             );
+             CREATE INDEX IF NOT EXISTS idx_diary_entry_date ON diary_entry(date);
+             CREATE TABLE IF NOT EXISTS hidden_checkin_item (
+               id TEXT PRIMARY KEY,
+               title TEXT NOT NULL,
+               note TEXT NOT NULL DEFAULT '',
+               sort INTEGER NOT NULL DEFAULT 0,
+               created_at INTEGER NOT NULL,
+               archived INTEGER NOT NULL DEFAULT 0
+             );
+             CREATE TABLE IF NOT EXISTS hidden_checkin_log (
+               id TEXT PRIMARY KEY,
+               item_id TEXT NOT NULL,
+               date TEXT NOT NULL,
+               timestamp INTEGER NOT NULL,
+               note TEXT NOT NULL DEFAULT ''
+             );
+             CREATE INDEX IF NOT EXISTS idx_hidden_checkin_log_item ON hidden_checkin_log(item_id);
+             CREATE INDEX IF NOT EXISTS idx_hidden_checkin_log_date ON hidden_checkin_log(date);
+             COMMIT;",
+        )?;
+        conn.execute_batch("PRAGMA user_version = 19;")?;
     }
     Ok(())
 }
@@ -1454,6 +1492,9 @@ pub fn clear_all(conn: &Connection) -> Result<()> {
          DELETE FROM framework_state;
          DELETE FROM sop_item;
          DELETE FROM sop_log;
+         DELETE FROM diary_entry;
+         DELETE FROM hidden_checkin_item;
+         DELETE FROM hidden_checkin_log;
          -- 注意：exercise / exercise_plan 是内置动作模板，清空数据时保留，不在此删除。
          INSERT OR IGNORE INTO pomodoro_state (id, state) VALUES (1, '{}');
          COMMIT;",
@@ -1741,4 +1782,215 @@ pub fn pomodoro_list_records(conn: &Connection, limit: i64) -> Result<String> {
         parts.push(r?);
     }
     Ok(format!("[{}]", parts.join(",")))
+}
+
+// ---- 日记（schema v19）：diary_entry ----
+
+/// 全部日记：按日期倒序（同一天按更新时间倒序）。
+pub fn list_diary_entries(conn: &Connection) -> Result<Vec<DiaryEntry>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, date, title, content, created_at, updated_at
+         FROM diary_entry ORDER BY date DESC, updated_at DESC, created_at DESC, id",
+    )?;
+    let out = stmt
+        .query_map([], |r| {
+            Ok(DiaryEntry {
+                id: r.get(0)?,
+                date: r.get(1)?,
+                title: r.get(2)?,
+                content: r.get(3)?,
+                created_at: r.get(4)?,
+                updated_at: r.get(5)?,
+            })
+        })?
+        .collect::<Result<Vec<DiaryEntry>>>()?;
+    Ok(out)
+}
+
+/// 按逻辑日查某天的日记。
+pub fn list_diary_entries_on(conn: &Connection, date: &str) -> Result<Vec<DiaryEntry>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, date, title, content, created_at, updated_at
+         FROM diary_entry WHERE date = ?1 ORDER BY updated_at DESC, created_at DESC, id",
+    )?;
+    let out = stmt
+        .query_map(params![date], |r| {
+            Ok(DiaryEntry {
+                id: r.get(0)?,
+                date: r.get(1)?,
+                title: r.get(2)?,
+                content: r.get(3)?,
+                created_at: r.get(4)?,
+                updated_at: r.get(5)?,
+            })
+        })?
+        .collect::<Result<Vec<DiaryEntry>>>()?;
+    Ok(out)
+}
+
+/// 新增或更新一条日记（同 id 覆盖；保留原 created_at 由调用方传入）。
+pub fn upsert_diary_entry(conn: &Connection, e: &DiaryEntry) -> Result<()> {
+    conn.execute(
+        "INSERT INTO diary_entry (id, date, title, content, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT(id) DO UPDATE SET
+           date = excluded.date,
+           title = excluded.title,
+           content = excluded.content,
+           updated_at = excluded.updated_at",
+        params![e.id, e.date, e.title, e.content, e.created_at, e.updated_at],
+    )?;
+    Ok(())
+}
+
+pub fn delete_diary_entry(conn: &Connection, id: &str) -> Result<()> {
+    conn.execute("DELETE FROM diary_entry WHERE id = ?1", params![id])?;
+    Ok(())
+}
+
+// ---- 隐藏打卡（schema v19）：hidden_checkin_item / hidden_checkin_log ----
+
+pub fn list_hidden_checkin_items(conn: &Connection) -> Result<Vec<HiddenCheckinItem>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, title, note, sort, created_at, archived
+         FROM hidden_checkin_item ORDER BY archived, sort, created_at, id",
+    )?;
+    let out = stmt
+        .query_map([], |r| {
+            Ok(HiddenCheckinItem {
+                id: r.get(0)?,
+                title: r.get(1)?,
+                note: r.get(2)?,
+                sort: r.get(3)?,
+                created_at: r.get(4)?,
+                archived: r.get::<_, i64>(5)? != 0,
+            })
+        })?
+        .collect::<Result<Vec<HiddenCheckinItem>>>()?;
+    Ok(out)
+}
+
+pub fn upsert_hidden_checkin_item(conn: &Connection, item: &HiddenCheckinItem) -> Result<()> {
+    conn.execute(
+        "INSERT INTO hidden_checkin_item (id, title, note, sort, created_at, archived)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT(id) DO UPDATE SET
+           title = excluded.title,
+           note = excluded.note,
+           sort = excluded.sort,
+           archived = excluded.archived",
+        params![
+            item.id,
+            item.title,
+            item.note,
+            item.sort,
+            item.created_at,
+            if item.archived { 1 } else { 0 }
+        ],
+    )?;
+    Ok(())
+}
+
+/// 删除隐藏打卡项目，同时清掉它的全部打卡记录（避免孤儿）。
+pub fn delete_hidden_checkin_item(conn: &Connection, id: &str) -> Result<()> {
+    conn.execute("DELETE FROM hidden_checkin_log WHERE item_id = ?1", params![id])?;
+    conn.execute("DELETE FROM hidden_checkin_item WHERE id = ?1", params![id])?;
+    Ok(())
+}
+
+/// 列出隐藏打卡记录；item_id 为空表示所有项目。时间范围按逻辑日 date（含两端）。
+pub fn list_hidden_checkin_logs(
+    conn: &Connection,
+    item_id: &str,
+    from: &str,
+    to: &str,
+) -> Result<Vec<HiddenCheckinLog>> {
+    let map_row = |r: &rusqlite::Row<'_>| -> Result<HiddenCheckinLog> {
+        Ok(HiddenCheckinLog {
+            id: r.get(0)?,
+            item_id: r.get(1)?,
+            date: r.get(2)?,
+            timestamp: r.get(3)?,
+            note: r.get(4)?,
+        })
+    };
+    if item_id.is_empty() {
+        let mut stmt = conn.prepare(
+            "SELECT id, item_id, date, timestamp, note FROM hidden_checkin_log
+             WHERE date BETWEEN ?1 AND ?2 ORDER BY timestamp DESC, date DESC, id",
+        )?;
+        let out = stmt
+            .query_map(params![from, to], map_row)?
+            .collect::<Result<Vec<HiddenCheckinLog>>>()?;
+        Ok(out)
+    } else {
+        let mut stmt = conn.prepare(
+            "SELECT id, item_id, date, timestamp, note FROM hidden_checkin_log
+             WHERE item_id = ?1 AND date BETWEEN ?2 AND ?3 ORDER BY timestamp DESC, date DESC, id",
+        )?;
+        let out = stmt
+            .query_map(params![item_id, from, to], map_row)?
+            .collect::<Result<Vec<HiddenCheckinLog>>>()?;
+        Ok(out)
+    }
+}
+
+/// 新增 / 覆盖一条隐藏打卡记录（打卡与补打卡共用；补打卡由调用方指定 date / timestamp）。
+pub fn save_hidden_checkin_log(conn: &Connection, log: &HiddenCheckinLog) -> Result<()> {
+    conn.execute(
+        "INSERT INTO hidden_checkin_log (id, item_id, date, timestamp, note)
+         VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT(id) DO UPDATE SET
+           item_id = excluded.item_id,
+           date = excluded.date,
+           timestamp = excluded.timestamp,
+           note = excluded.note",
+        params![log.id, log.item_id, log.date, log.timestamp, log.note],
+    )?;
+    Ok(())
+}
+
+pub fn delete_hidden_checkin_log(conn: &Connection, id: &str) -> Result<()> {
+    conn.execute("DELETE FROM hidden_checkin_log WHERE id = ?1", params![id])?;
+    Ok(())
+}
+
+/// 某项目最后一次打卡记录（按实际 / 补签时间戳倒序，同时间按日期倒序）。
+pub fn last_hidden_checkin_log(conn: &Connection, item_id: &str) -> Result<Option<HiddenCheckinLog>> {
+    conn.query_row(
+        "SELECT id, item_id, date, timestamp, note FROM hidden_checkin_log
+         WHERE item_id = ?1 ORDER BY timestamp DESC, date DESC, id DESC LIMIT 1",
+        params![item_id],
+        |r| {
+            Ok(HiddenCheckinLog {
+                id: r.get(0)?,
+                item_id: r.get(1)?,
+                date: r.get(2)?,
+                timestamp: r.get(3)?,
+                note: r.get(4)?,
+            })
+        },
+    )
+    .optional()
+}
+
+/// 某年每天的隐藏打卡次数汇总（独立热力图 + 主热力图标记共用；level 与主热力图分档一致）。
+pub fn hidden_checkin_days(conn: &Connection, year: i32) -> Result<Vec<DayActivity>> {
+    let mut stmt = conn.prepare(
+        "SELECT date, COUNT(*) FROM hidden_checkin_log WHERE date LIKE ?1 GROUP BY date ORDER BY date",
+    )?;
+    let like = format!("{}-%", year);
+    let rows = stmt.query_map(params![like], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+    })?;
+    let mut out = Vec::new();
+    for row in rows {
+        let (date, count) = row?;
+        out.push(DayActivity {
+            date,
+            count,
+            level: level_for_count(count),
+        });
+    }
+    Ok(out)
 }

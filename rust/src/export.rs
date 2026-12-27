@@ -244,6 +244,66 @@ pub fn dump_all_json(conn: &Connection) -> rusqlite::Result<String> {
         }
     }
 
+    // v19：日记 + 隐藏打卡（与 SQLite 表列名对齐，供可读 data.json 备份查看）
+    let mut diary_entries = Vec::new();
+    {
+        let mut st = conn.prepare(
+            "SELECT id, date, title, content, created_at, updated_at FROM diary_entry ORDER BY date DESC, updated_at DESC",
+        )?;
+        let rows = st.query_map([], |r| {
+            Ok(serde_json::json!({
+                "id": r.get::<_, String>(0)?,
+                "date": r.get::<_, String>(1)?,
+                "title": r.get::<_, String>(2)?,
+                "content": r.get::<_, String>(3)?,
+                "createdAt": r.get::<_, i64>(4)?,
+                "updatedAt": r.get::<_, i64>(5)?,
+            }))
+        })?;
+        for row in rows {
+            diary_entries.push(row?);
+        }
+    }
+
+    let mut hidden_checkin_items = Vec::new();
+    {
+        let mut st = conn.prepare(
+            "SELECT id, title, note, sort, created_at, archived FROM hidden_checkin_item ORDER BY sort, created_at, id",
+        )?;
+        let rows = st.query_map([], |r| {
+            Ok(serde_json::json!({
+                "id": r.get::<_, String>(0)?,
+                "title": r.get::<_, String>(1)?,
+                "note": r.get::<_, String>(2)?,
+                "sort": r.get::<_, i64>(3)?,
+                "createdAt": r.get::<_, i64>(4)?,
+                "archived": r.get::<_, i64>(5)? != 0,
+            }))
+        })?;
+        for row in rows {
+            hidden_checkin_items.push(row?);
+        }
+    }
+
+    let mut hidden_checkin_logs = Vec::new();
+    {
+        let mut st = conn.prepare(
+            "SELECT id, item_id, date, timestamp, note FROM hidden_checkin_log ORDER BY date, timestamp, id",
+        )?;
+        let rows = st.query_map([], |r| {
+            Ok(serde_json::json!({
+                "id": r.get::<_, String>(0)?,
+                "itemId": r.get::<_, String>(1)?,
+                "date": r.get::<_, String>(2)?,
+                "timestamp": r.get::<_, i64>(3)?,
+                "note": r.get::<_, String>(4)?,
+            }))
+        })?;
+        for row in rows {
+            hidden_checkin_logs.push(row?);
+        }
+    }
+
     let out = serde_json::json!({
         "schemaVersion": CURRENT_SCHEMA,
         "exportedAt": now_millis(),
@@ -256,6 +316,9 @@ pub fn dump_all_json(conn: &Connection) -> rusqlite::Result<String> {
         "frameworkState": framework_state,
         "sopItems": sop_items,
         "sopLogs": sop_logs,
+        "diaryEntries": diary_entries,
+        "hiddenCheckinItems": hidden_checkin_items,
+        "hiddenCheckinLogs": hidden_checkin_logs,
     });
     Ok(out.to_string())
 }
@@ -322,6 +385,8 @@ pub fn import(conn: &Connection, in_path: &str, scratch_dir: &str) -> Result<(),
         "daily_task_tally", "daily_tally", "pomodoro_daily", "pomodoro_task_daily",
         // v17 主页框架面板（SOP / PEST·SWOT / 4P）；旧备份缺表自动跳过。
         "framework_state", "sop_item", "sop_log",
+        // v19 日记 + 隐藏打卡；旧备份缺表自动跳过，按列名交集兼容旧包。
+        "diary_entry", "hidden_checkin_item", "hidden_checkin_log",
     ];
     let result = (|| -> Result<(), String> {
         conn.execute_batch("BEGIN;").map_err(|e| format!("begin: {e}"))?;

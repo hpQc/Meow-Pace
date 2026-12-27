@@ -29,6 +29,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -41,6 +42,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.infinite.progress.data.HeatmapSkin
+import com.infinite.progress.data.HiddenCheckinMarkerStyle
 import com.infinite.progress.data.model.DayActivity
 import com.infinite.progress.di.ServiceLocator
 import com.infinite.progress.util.DateUtils
@@ -56,16 +58,26 @@ private val LABEL_H = 16.dp
 private val WEEK_LABELS = listOf("一", "二", "三", "四", "五", "六", "日")
 
 @Composable
-fun heatmapColors(): List<Color> {
+fun heatmapColors(customColor: Color? = null): List<Color> {
     val cs = MaterialTheme.colorScheme
     val empty = if (cs.background == Color.Black) cs.outlineVariant else cs.surfaceVariant
-    val tones = listOf(
-        cs.primaryContainer,
-        cs.primary.copy(alpha = 0.55f),
-        cs.primary.copy(alpha = 0.7f),
-        cs.primary.copy(alpha = 0.85f),
-        cs.primary,
-    )
+    val tones = if (customColor != null) {
+        listOf(
+            customColor.copy(alpha = 0.28f),
+            customColor.copy(alpha = 0.48f),
+            customColor.copy(alpha = 0.66f),
+            customColor.copy(alpha = 0.84f),
+            customColor,
+        )
+    } else {
+        listOf(
+            cs.primaryContainer,
+            cs.primary.copy(alpha = 0.55f),
+            cs.primary.copy(alpha = 0.7f),
+            cs.primary.copy(alpha = 0.85f),
+            cs.primary,
+        )
+    }
     return listOf(empty) + tones
 }
 
@@ -101,6 +113,9 @@ fun HeatmapGrid(
     data: Map<String, DayActivity>,
     levels: List<Color>,
     onCellTap: (DayActivity) -> Unit,
+    markerDates: Set<String> = emptySet(),
+    markerStyle: HiddenCheckinMarkerStyle = HiddenCheckinMarkerStyle.OUTLINE,
+    markerColorOverride: Color? = null,
 ) {
     val firstMonday = remember(year) { heatmapGridStart(year) }
     val density = LocalDensity.current
@@ -114,6 +129,8 @@ fun HeatmapGrid(
     val textMeasurer = rememberTextMeasurer()
     val labelColor = MaterialTheme.colorScheme.onSurfaceVariant
     val todayRing = MaterialTheme.colorScheme.tertiary
+    val markerColor = markerColorOverride ?: MaterialTheme.colorScheme.secondary
+    val markerBackdrop = MaterialTheme.colorScheme.surface
 
     // 首帧把今天滚到视野内（今天永远第一时间可见）
     LaunchedEffect(year, todayCell) {
@@ -183,7 +200,10 @@ fun HeatmapGrid(
                                     }
                                 }
                             }
-                            .semantics { contentDescription = heatmapSummary(data.values) },
+                            .semantics {
+                                contentDescription = heatmapSummary(data.values) +
+                                    if (markerDates.isNotEmpty()) "，含隐藏打卡标记" else ""
+                            },
                     ) {
                         for (col in 0 until WEEKS) {
                             for (row in 0 until ROWS) {
@@ -206,6 +226,45 @@ fun HeatmapGrid(
                                         style = Stroke(width = 1.6.dp.toPx()),
                                     )
                                 }
+                                // 主热力图的隐藏打卡标记（默认不传就不画，不影响其他独立热力图）。
+                                if (markerDates.contains(date.toString())) {
+                                    when (markerStyle) {
+                                        // 描边：细描边略内缩，避免和 todayRing（外圈）完全重合。
+                                        HiddenCheckinMarkerStyle.OUTLINE -> {
+                                            val inset = 2.dp.toPx()
+                                            drawRoundRect(
+                                                color = markerColor,
+                                                topLeft = Offset(topLeft.x + inset, topLeft.y + inset),
+                                                size = Size(cellPx - inset * 2, cellPx - inset * 2),
+                                                cornerRadius = CornerRadius(cellPx * 0.16f),
+                                                style = Stroke(width = 1.3.dp.toPx()),
+                                            )
+                                        }
+                                        // 角标点：右上角极小圆点 + 细背景反差环。
+                                        HiddenCheckinMarkerStyle.DOT -> {
+                                            val c = Offset(
+                                                topLeft.x + cellPx - 3.2.dp.toPx(),
+                                                topLeft.y + 3.2.dp.toPx(),
+                                            )
+                                            drawCircle(color = markerBackdrop, radius = 3.4.dp.toPx(), center = c)
+                                            drawCircle(color = markerColor, radius = 2.5.dp.toPx(), center = c)
+                                        }
+                                        // 符号：右上角精致小菱形（自适应格子大小，不覆盖整格颜色）。
+                                        HiddenCheckinMarkerStyle.DIAMOND -> {
+                                            val cx = topLeft.x + cellPx - 3.6.dp.toPx()
+                                            val cy = topLeft.y + 3.6.dp.toPx()
+                                            val r = 2.6.dp.toPx()
+                                            val path = Path().apply {
+                                                moveTo(cx, cy - r)
+                                                lineTo(cx + r, cy)
+                                                lineTo(cx, cy + r)
+                                                lineTo(cx - r, cy)
+                                                close()
+                                            }
+                                            drawPath(path, markerColor)
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -221,9 +280,14 @@ fun HeatmapSection(
     days: List<DayActivity>,
     todayPrefix: String = "已完成",
     todayUnit: String = "项",
+    markerDates: Set<String> = emptySet(),
+    markerStyle: HiddenCheckinMarkerStyle = HiddenCheckinMarkerStyle.OUTLINE,
+    showMarkerLegend: Boolean = false,
+    customBaseColor: Color? = null,
+    markerColorOverride: Color? = null,
 ) {
     val settings by ServiceLocator.settingsRepository.settings
-        .collectAsStateWithLifecycle(initialValue = null)
+        .collectAsStateWithLifecycle(initialValue = ServiceLocator.settingsRepository.cached)
     val skin = settings?.heatmapSkin ?: HeatmapSkin.DEFAULT
 
     if (skin == HeatmapSkin.KOKKORO_STAMP) {
@@ -237,10 +301,11 @@ fun HeatmapSection(
     }
 
     val data = remember(days) { days.associateBy { it.date } }
-    val levels = heatmapColors()
+    val levels = heatmapColors(customBaseColor)
     var tip by remember { mutableStateOf<DayActivity?>(null) }
     val todayKey = DateUtils.logicalToday()
     val todayCount = data[todayKey]?.count ?: 0
+    val legendColor = markerColorOverride ?: MaterialTheme.colorScheme.secondary
 
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -255,8 +320,24 @@ fun HeatmapSection(
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (showMarkerLegend) {
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "· 标记",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = legendColor,
+                )
+            }
         }
-        HeatmapGrid(year = year, data = data, levels = levels) { day -> tip = day }
+        HeatmapGrid(
+            year = year,
+            data = data,
+            levels = levels,
+            onCellTap = { day -> tip = day },
+            markerDates = markerDates,
+            markerStyle = markerStyle,
+            markerColorOverride = markerColorOverride,
+        )
         tip?.let { day ->
             Popup(alignment = Alignment.TopStart, onDismissRequest = { tip = null }) {
                 Surface(

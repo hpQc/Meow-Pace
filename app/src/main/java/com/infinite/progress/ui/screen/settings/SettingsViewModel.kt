@@ -9,6 +9,7 @@ import com.infinite.progress.data.HomeModule
 import com.infinite.progress.data.CompleteEffect
 import com.infinite.progress.data.CompleteSound
 import com.infinite.progress.data.HeatmapSkin
+import com.infinite.progress.data.HiddenCheckinMarkerStyle
 import com.infinite.progress.data.NightMode
 import com.infinite.progress.data.Settings
 import com.infinite.progress.data.ThemeColorPreset
@@ -16,6 +17,9 @@ import com.infinite.progress.data.ThemeMode
 import com.infinite.progress.di.ServiceLocator
 import com.infinite.progress.util.CatWatchService
 import com.infinite.progress.util.DateUtils
+import com.infinite.progress.util.EveningBriefReceiver
+import com.infinite.progress.util.IslandNotification
+import com.infinite.progress.util.eveningBriefStats
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -54,6 +58,7 @@ class SettingsViewModel : ViewModel() {
     fun setMonet(v: Boolean) = viewModelScope.launch { settingsRepo.setMonet(v) }
     fun setMotion(v: Boolean) = viewModelScope.launch { settingsRepo.setMotion(v) }
     fun setPredictiveBack(v: Boolean) = viewModelScope.launch { settingsRepo.setPredictiveBack(v) }
+    fun setOrientationLockEnabled(on: Boolean) = viewModelScope.launch { settingsRepo.setOrientationLockEnabled(on) }
 
     /**
      * 灵动岛开关：开启时发一条短暂的「今日待办」提醒做预览（25 秒自动消失，不常驻）；
@@ -119,6 +124,49 @@ class SettingsViewModel : ViewModel() {
     fun setCompleteSound(v: Boolean) = viewModelScope.launch { settingsRepo.setCompleteSound(v) }
     fun setCompleteSoundMode(v: CompleteSound) = viewModelScope.launch { settingsRepo.setCompleteSoundMode(v) }
     fun setHeatmapSkin(v: HeatmapSkin) = viewModelScope.launch { settingsRepo.setHeatmapSkin(v) }
+    fun setHeatmapUseCustomColor(v: Boolean) =
+        viewModelScope.launch { settingsRepo.setHeatmapUseCustomColor(v) }
+    fun setHeatmapCustomColorHex(hex: String) =
+        viewModelScope.launch { settingsRepo.setHeatmapCustomColorHex(hex) }
+    fun setHiddenCheckinEnabled(v: Boolean) = viewModelScope.launch { settingsRepo.setHiddenCheckinEnabled(v) }
+    fun setHiddenCheckinHeatmapUseCustomColor(v: Boolean) =
+        viewModelScope.launch { settingsRepo.setHiddenCheckinHeatmapUseCustomColor(v) }
+    fun setHiddenCheckinHeatmapCustomColorHex(hex: String) =
+        viewModelScope.launch { settingsRepo.setHiddenCheckinHeatmapCustomColorHex(hex) }
+    fun setHiddenCheckinShowOnMainHeatmap(v: Boolean) =
+        viewModelScope.launch { settingsRepo.setHiddenCheckinShowOnMainHeatmap(v) }
+    fun setHiddenCheckinMarkerStyle(v: HiddenCheckinMarkerStyle) =
+        viewModelScope.launch { settingsRepo.setHiddenCheckinMarkerStyle(v) }
+    fun setHiddenCheckinMarkerUseCustomColor(v: Boolean) =
+        viewModelScope.launch { settingsRepo.setHiddenCheckinMarkerUseCustomColor(v) }
+    fun setHiddenCheckinMarkerCustomColorHex(hex: String) =
+        viewModelScope.launch { settingsRepo.setHiddenCheckinMarkerCustomColorHex(hex) }
+
+    /** 晚间任务提醒开关：改设置后立刻重排/取消省电闹钟。 */
+    fun setEveningBriefEnabled(v: Boolean) = viewModelScope.launch {
+        settingsRepo.setEveningBriefEnabled(v)
+        rescheduleEveningBrief()
+    }
+
+    fun setEveningBriefTime(v: String) = viewModelScope.launch {
+        settingsRepo.setEveningBriefTime(v)
+        rescheduleEveningBrief()
+    }
+
+    private suspend fun rescheduleEveningBrief() {
+        val ctx = ServiceLocator.appContext
+        val s = runCatching { settingsRepo.snapshot() }.getOrNull() ?: return
+        if (s.eveningBriefEnabled) EveningBriefReceiver.scheduleNext(ctx, s.eveningBriefTime)
+        else EveningBriefReceiver.cancel(ctx)
+    }
+
+    /** 设置页「立即预览测试」：按当前任务快照算一次晚间提醒并立刻发通知。 */
+    fun previewEveningBrief() = viewModelScope.launch {
+        val today = DateUtils.logicalToday()
+        val tomorrow = DateUtils.logicalTodayDate().plusDays(1).toString()
+        val tasks = runCatching { taskRepo.allTasksNow() }.getOrDefault(emptyList())
+        IslandNotification.showEveningBrief(ServiceLocator.appContext, eveningBriefStats(tasks, today, tomorrow))
+    }
     fun setGithubOAuthClientId(v: String?) = viewModelScope.launch { settingsRepo.setGithubOAuthClientId(v) }
     fun setFireworks(v: Boolean) = viewModelScope.launch { settingsRepo.setFireworks(v) }
     fun setFireworksSound(v: Boolean) = viewModelScope.launch { settingsRepo.setFireworksSound(v) }

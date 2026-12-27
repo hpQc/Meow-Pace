@@ -1,20 +1,27 @@
 package com.infinite.progress
 
 import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.lifecycleScope
+import com.infinite.progress.data.Settings
 import com.infinite.progress.di.ServiceLocator
 import com.infinite.progress.ui.AppRoot
 import com.infinite.progress.util.DateUtils
+import com.infinite.progress.util.EveningBriefOpenRequest
+import com.infinite.progress.util.EveningBriefReceiver
 import com.infinite.progress.util.IslandNotification
 import com.infinite.progress.util.PomodoroNotifications
 import com.infinite.progress.util.PomodoroOpenRequest
+import com.infinite.progress.util.shouldLockPortrait
 import com.infinite.progress.widget.TodayWidgetProvider
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -29,6 +36,17 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent { AppRoot() }
         handlePomodoroIntent(intent)
+        // 屏幕方向锁定：首帧先读同步快照 cached，随后跟随 settings 变化重新应用。
+        applyOrientationLock()
+        lifecycleScope.launch {
+            ServiceLocator.settingsRepository.settings.collect { applyOrientationLock(it) }
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        // 宽屏旋转 / 折叠屏展开后 smallestScreenWidthDp 变了，重新判一次是否还锁竖屏。
+        applyOrientationLock()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -42,10 +60,16 @@ class MainActivity : ComponentActivity() {
             PomodoroOpenRequest.request()
             intent.removeExtra(PomodoroNotifications.EXTRA_OPEN_POMODORO)
         }
+        if (intent?.getBooleanExtra(EveningBriefReceiver.EXTRA_OPEN_TASKS, false) == true) {
+            EveningBriefOpenRequest.request()
+            intent.removeExtra(EveningBriefReceiver.EXTRA_OPEN_TASKS)
+        }
     }
 
     override fun onResume() {
         super.onResume()
+        // 回到前台再应用一次屏幕方向锁定（设置页刚改过 / 屏幕尺寸可能已变）。
+        applyOrientationLock()
         // 数据每次回到前台都会变：顺手刷一下小组件；灵动岛只做「每日最多一次」的今日待办短暂提醒。
         lifecycleScope.launch(Dispatchers.IO) {
             runCatching { TodayWidgetProvider.refresh(this@MainActivity) }
@@ -84,6 +108,23 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    /**
+     * 应用屏幕方向锁定：默认开启时手机（smallestScreenWidthDp < 600）锁竖屏，平板 / 展开折叠屏等宽屏
+     * 或用户关闭开关时自由旋转。只在目标方向与当前 requestedOrientation 不同才赋值，避免无谓重建 / 闪屏。
+     */
+    private fun applyOrientationLock(settings: Settings = ServiceLocator.settingsRepository.cached) {
+        val lockPortrait = shouldLockPortrait(
+            lockEnabled = settings.orientationLockEnabled,
+            smallestScreenWidthDp = resources.configuration.smallestScreenWidthDp,
+        )
+        val target = if (lockPortrait) {
+            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+        if (requestedOrientation != target) requestedOrientation = target
     }
 
     private companion object {

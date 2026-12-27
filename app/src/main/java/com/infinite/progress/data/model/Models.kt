@@ -206,6 +206,38 @@ data class DailyTaskEditInfo(
     val days: List<DailyTaskDay> = emptyList(),
 )
 
+/** 日记条目（schema v19，Rust diary_entry）：date 为逻辑日 YYYY-MM-DD。 */
+@Serializable
+data class DiaryEntry(
+    val id: String = "",
+    val date: String = "",
+    val title: String = "",
+    val content: String = "",
+    val createdAt: Long = 0L,
+    val updatedAt: Long = 0L,
+)
+
+/** 隐藏打卡项目（schema v19，Rust hidden_checkin_item）。 */
+@Serializable
+data class HiddenCheckinItem(
+    val id: String = "",
+    val title: String = "",
+    val note: String = "",
+    val sort: Int = 0,
+    val createdAt: Long = 0L,
+    val archived: Boolean = false,
+)
+
+/** 隐藏打卡记录（schema v19，Rust hidden_checkin_log）：date 为逻辑日，timestamp 为实际/补签时间戳。 */
+@Serializable
+data class HiddenCheckinLog(
+    val id: String = "",
+    val itemId: String = "",
+    val date: String = "",
+    val timestamp: Long = 0L,
+    val note: String = "",
+)
+
 /** 番茄钟区间聚合（Rust v16 按天表，记录被裁剪后长期统计仍保留）。 */
 @Serializable
 data class PomodoroTaskShare(

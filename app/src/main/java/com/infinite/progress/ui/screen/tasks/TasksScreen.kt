@@ -8,6 +8,7 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -49,6 +50,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SelectableDates
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -74,6 +76,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -89,8 +92,11 @@ import com.infinite.progress.ui.component.LocalCompleteFx
 import com.infinite.progress.ui.component.CollapsibleSection
 import com.infinite.progress.ui.component.ScrollToTopEffect
 import com.infinite.progress.ui.component.DailyBadge
+import com.infinite.progress.ui.component.ElasticSegmentedBar
 import com.infinite.progress.ui.component.EmptyHint
 import com.infinite.progress.ui.component.PriorityDot
+import com.infinite.progress.ui.component.priorityColor
+import com.infinite.progress.ui.component.zh
 import com.infinite.progress.ui.component.TaskActionOverlayBus
 import com.infinite.progress.ui.component.TaskWaterfallGrid
 import com.infinite.progress.ui.component.buildTaskSemantics
@@ -100,6 +106,7 @@ import com.infinite.progress.ui.nav.LocalWindowWidthClass
 import com.infinite.progress.ui.nav.Routes
 import com.infinite.progress.ui.nav.WidthClass
 import com.infinite.progress.ui.nav.rememberTabLazyState
+import com.infinite.progress.ui.screen.diary.DiaryEditOverlayBus
 import com.infinite.progress.util.DateUtils
 import java.time.Instant
 import java.time.LocalDate
@@ -120,6 +127,8 @@ fun TasksScreen(onOpenTask: (String, Rect) -> Unit = { _, _ -> }, vm: TasksViewM
     var quickAddBounds by remember { mutableStateOf(Rect.Zero) }
     var newTaskTopBounds by remember { mutableStateOf(Rect.Zero) }
     var newTaskFabBounds by remember { mutableStateOf(Rect.Zero) }
+    var diaryQuickBounds by remember { mutableStateOf(Rect.Zero) }
+    var diaryFabBounds by remember { mutableStateOf(Rect.Zero) }
 
     val tasksListState = rememberTabLazyState(Routes.TASKS)
     ScrollToTopEffect(tasksListState)
@@ -129,6 +138,12 @@ fun TasksScreen(onOpenTask: (String, Rect) -> Unit = { _, _ -> }, vm: TasksViewM
                 TopAppBar(
                     title = { Text("打卡与待办") },
                     actions = {
+                        IconButton(
+                            onClick = { DiaryEditOverlayBus.open(diaryQuickBounds) },
+                            modifier = Modifier.onGloballyPositioned { diaryQuickBounds = it.boundsInRoot() },
+                        ) {
+                            Icon(AppIcons.BookOpen, contentDescription = "记日记")
+                        }
                         IconButton(
                             onClick = { TaskActionOverlayBus.openQuickAdd(quickAddBounds) },
                             modifier = Modifier.onGloballyPositioned { quickAddBounds = it.boundsInRoot() },
@@ -146,11 +161,25 @@ fun TasksScreen(onOpenTask: (String, Rect) -> Unit = { _, _ -> }, vm: TasksViewM
             },
             floatingActionButton = {
                 if (!wide) {
-                    FloatingActionButton(
-                        onClick = { TaskActionOverlayBus.openTaskEdit(newTaskFabBounds, null) },
-                        modifier = Modifier.onGloballyPositioned { newTaskFabBounds = it.boundsInRoot() },
+                    // 右下角双 FAB：上「写日记」（书本，次要色）/ 下「新建任务」（加号，主色）。
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Icon(AppIcons.Add, contentDescription = "新建任务")
+                        SmallFloatingActionButton(
+                            onClick = { DiaryEditOverlayBus.open(diaryFabBounds) },
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.onGloballyPositioned { diaryFabBounds = it.boundsInRoot() },
+                        ) {
+                            Icon(AppIcons.BookOpen, contentDescription = "写日记")
+                        }
+                        FloatingActionButton(
+                            onClick = { TaskActionOverlayBus.openTaskEdit(newTaskFabBounds, null) },
+                            modifier = Modifier.onGloballyPositioned { newTaskFabBounds = it.boundsInRoot() },
+                        ) {
+                            Icon(AppIcons.Add, contentDescription = "新建任务")
+                        }
                     }
                 }
             },
@@ -159,7 +188,8 @@ fun TasksScreen(onOpenTask: (String, Rect) -> Unit = { _, _ -> }, vm: TasksViewM
             LazyColumn(
                 state = tasksListState,
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(16.dp),
+                // 底部多留出双 FAB 的竖排占位（56 + 12 + 40 + 16 ≈ 124dp），最后一张卡片不被遮住。
+                contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = if (wide) 16.dp else 140.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 // 第一眼先看到主要任务：长期目标 → 今天打卡 → 明日 TOP5
@@ -1287,7 +1317,7 @@ internal class TaskEditFormState(initial: Task?) {
     var title by mutableStateOf(initial?.title.orEmpty())
     var note by mutableStateOf(initial?.note.orEmpty())
     var priority by mutableStateOf(initial?.priority ?: Priority.MEDIUM)
-    var planDate by mutableStateOf(initial?.planDate ?: DateUtils.today())
+    var planDate by mutableStateOf(initial?.planDate ?: DateUtils.logicalToday())
     var daily by mutableStateOf(initial?.daily ?: false)
     var tagsText by mutableStateOf(initial?.tags?.joinToString("，").orEmpty())
     var showDatePicker by mutableStateOf(false)
@@ -1314,13 +1344,20 @@ internal class TaskEditFormState(initial: Task?) {
 }
 
 /**
- * 「新建 / 编辑任务」表单字段区（标题、备注、优先级 FlowRow、每日必做开关、开始日期、结束日期、标签），
- * 供 [TaskEditDialog] 与 TaskActionOverlay 的「新建 / 编辑任务」容器变换浮层共用，字段与日期选择逻辑完全一致。
+ * 「新建 / 编辑任务」表单字段区（重构版，紧凑分组）：
+ * 标题+备注 → 等级（中文短标签、单行四等分）→ 每日必做 →
+ * 开始日期（今天/明天/后天快捷预设 + 选择日期）→ 结束日期（长期目标）→ 标签。
+ *
+ * 供 [TaskEditDialog] 与 TaskActionOverlay 的「新建 / 编辑任务」容器变换浮层共用同一份表单。
+ * 日期基准严格用 [DateUtils.logicalTodayDate]（凌晨 04:00 日切），00:00–03:59 会给出小提示。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun TaskEditFormFields(state: TaskEditFormState, modifier: Modifier = Modifier) {
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    val today = DateUtils.logicalTodayDate()
+    val presets = remember(today) { taskDatePresets(today) }
+    val lateHint = remember { taskDateLogicalHint(java.time.LocalDateTime.now()) }
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         OutlinedTextField(
             value = state.title,
             onValueChange = { state.title = it },
@@ -1332,19 +1369,22 @@ internal fun TaskEditFormFields(state: TaskEditFormState, modifier: Modifier = M
             value = state.note,
             onValueChange = { state.note = it },
             label = { Text("备注") },
-            minLines = 2,
+            minLines = 1,
+            maxLines = 3,
             modifier = Modifier.fillMaxWidth(),
         )
-        // 4 个优先级在窄对话框里一行放不下，用 FlowRow 自动换行（否则 URGENT 被裁掉）
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Priority.entries.forEach { p ->
-                FilterChip(
-                    selected = state.priority == p,
-                    onClick = { state.priority = p },
-                    label = { Text(p.name) },
-                )
-            }
+        // 等级：中文短标签（低/中/高/紧急）+ 橡皮筋滑动胶囊（选中背景 / 边框弹性跟随 priorityColor）
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("等级", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            ElasticSegmentedBar(
+                labels = Priority.entries.map { it.zh() },
+                selectedIndex = Priority.entries.indexOf(state.priority),
+                onSelect = { state.priority = Priority.entries[it] },
+                selectedBorderColor = priorityColor(state.priority),
+                itemDescription = { "优先级${Priority.entries[it].zh()}" },
+            )
         }
+        // 每日必做：移到「等级」下方（先定任务性质），不再夹在开始日期与结束日期之间。
         Row(
             Modifier.fillMaxWidth().clickable(role = androidx.compose.ui.semantics.Role.Switch) { state.daily = !state.daily },
             verticalAlignment = Alignment.CenterVertically,
@@ -1359,22 +1399,42 @@ internal fun TaskEditFormFields(state: TaskEditFormState, modifier: Modifier = M
             }
             Switch(checked = state.daily, onCheckedChange = { state.daily = it })
         }
-        // 开始日期：每日必做也允许指定「从哪天起每天出现」；结束日期只对长期目标（非每日）有意义。
-        TextButton(onClick = { state.showDatePicker = true }, modifier = Modifier.fillMaxWidth()) {
+        // 开始日期：快捷预设橡皮筋滑动胶囊（今天/明天/后天）+ 选择日期…（基准 = 逻辑今日，04:00 日切）
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
                 if (state.daily) "开始日期（从这天起每天出现）：${state.planDate}"
                 else "开始日期：${state.planDate}",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            val presetIndex = presets.indexOfFirst { it.date == state.planDate }
+            ElasticSegmentedBar(
+                labels = presets.map { it.label },
+                // 手选了今天/明天/后天以外的日期 → 传 null 让滑块淡出，避免误标在错误预设上。
+                selectedIndex = if (presetIndex >= 0) presetIndex else null,
+                onSelect = { state.planDate = presets[it].date },
+                selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                selectedBorderColor = MaterialTheme.colorScheme.secondary,
+                selectedContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                itemDescription = { "开始日期${presets[it].label}" },
+            )
+            TaskFormLinkRow(
+                text = "选择日期…（${state.planDate}）",
+                onClick = { state.showDatePicker = true },
+                trailingText = if (state.planDate != today.toString()) "回到今天" else null,
+                onTrailingClick = { state.planDate = today.toString() },
+            )
+            if (lateHint != null) {
+                Text(lateHint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary)
+            }
         }
         if (!state.daily) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { state.showEndPicker = true }, modifier = Modifier.weight(1f)) {
-                    Text("结束日期（长期目标）：${state.planEnd ?: "未设置"}")
-                }
-                if (state.planEnd != null) {
-                    TextButton(onClick = { state.planEnd = null }) { Text("清除") }
-                }
-            }
+            TaskFormLinkRow(
+                text = "结束日期（长期目标）：${state.planEnd ?: "未设置"}",
+                onClick = { state.showEndPicker = true },
+                trailingText = if (state.planEnd != null) "清除" else null,
+                onTrailingClick = { state.planEnd = null },
+            )
         }
         OutlinedTextField(
             value = state.tagsText,
@@ -1400,6 +1460,37 @@ internal fun TaskEditFormFields(state: TaskEditFormState, modifier: Modifier = M
             onPick = { state.planEnd = it; state.showEndPicker = false },
             onDismiss = { state.showEndPicker = false },
         )
+    }
+}
+
+/**
+ * 表单内统一的左对齐文字行：「选择日期…」与「结束日期（长期目标）」共用同一结构/同一边距，
+ * 主文字左对齐占满剩余宽度，右侧最多一个辅助按钮（回到今天 / 清除），两行左右边缘严丝合缝。
+ */
+@Composable
+private fun TaskFormLinkRow(
+    text: String,
+    onClick: () -> Unit,
+    trailingText: String? = null,
+    onTrailingClick: (() -> Unit)? = null,
+) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        TextButton(
+            onClick = onClick,
+            contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp),
+            modifier = Modifier.weight(1f),
+        ) {
+            Text(
+                text,
+                textAlign = TextAlign.Start,
+                modifier = Modifier.fillMaxWidth(),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (trailingText != null && onTrailingClick != null) {
+            TextButton(onClick = onTrailingClick) { Text(trailingText) }
+        }
     }
 }
 

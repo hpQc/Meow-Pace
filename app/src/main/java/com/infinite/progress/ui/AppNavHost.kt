@@ -64,6 +64,7 @@ import com.infinite.progress.ui.screen.agent.AgentPluginMarketScreen
 import com.infinite.progress.ui.screen.agent.AgentPluginPanelScreen
 import com.infinite.progress.ui.screen.cat.CatReminderScreen
 import com.infinite.progress.ui.screen.data.DataScreen
+import com.infinite.progress.ui.screen.diary.DiaryScreen
 import com.infinite.progress.ui.screen.giscus.GiscusScreen
 import com.infinite.progress.ui.screen.home.HomeScreen
 import com.infinite.progress.ui.screen.more.MoreScreen
@@ -74,6 +75,7 @@ import com.infinite.progress.ui.screen.settings.SettingsScreen
 import com.infinite.progress.ui.screen.tasks.TasksScreen
 import com.infinite.progress.ui.theme.LocalMotionEnabled
 import com.infinite.progress.util.PomodoroOpenRequest
+import com.infinite.progress.util.EveningBriefOpenRequest
 import kotlinx.coroutines.delay
 
 private fun navItemOf(route: String?): NavItem? =
@@ -199,6 +201,15 @@ fun AppNavHost(nav: NavHostController) {
         if (wantPomodoro) {
             PomodoroOpenRequest.consume()
             nav.openSecondary(Routes.POMODORO, nav.mainTabRoute())
+        }
+    }
+
+    // 从晚间任务提醒通知点进来：直接切到「打卡与待办」任务页查看。
+    val wantTasksByEvening by EveningBriefOpenRequest.pending.collectAsStateWithLifecycle()
+    LaunchedEffect(wantTasksByEvening) {
+        if (wantTasksByEvening) {
+            EveningBriefOpenRequest.consume()
+            nav.switchTab(Routes.TASKS)
         }
     }
 
@@ -650,6 +661,7 @@ private fun AppNavGraph(
         composable(Routes.ABOUT) { AboutScreen(versionName = BuildConfig.VERSION_NAME, onBack = onBack) }
         composable(Routes.DATA) { DataScreen(onBack = onBack) }
         composable(Routes.OMIKUJI) { OmikujiScreen(onBack = onBack) }
+        composable(Routes.DIARY) { DiaryScreen(onBack = onBack) }
         composable(Routes.POMODORO) {
             PomodoroScreen(onBack = onBack)
         }
