@@ -22,6 +22,7 @@ import com.infinite.progress.util.shouldLockPortrait
 import com.infinite.progress.widget.TodayWidgetProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -79,6 +80,13 @@ class MainActivity : ComponentActivity() {
                 val sc = ServiceLocator.settingsRepository.snapshot()
                 com.infinite.progress.util.CatWatchService.sync(this@MainActivity, sc)
             }
+            // DSH 协同桥：同样必须在 Activity 前台时拉起前台服务（Android 12+ 后台启动 FGS 限制）；
+            // 开关开启且已配对电脑端时保证 WebSocket 连接在跑，并立即唤醒退避中的重连。
+            runCatching {
+                val cfg = ServiceLocator.agentPluginStore.config.first()
+                com.infinite.progress.util.AgentBridgeService.sync(this@MainActivity, cfg)
+                if (cfg.enabled && cfg.paired) ServiceLocator.agentBridgeClient.wake(resetBackoff = true)
+            }
             runCatching {
                 val s = ServiceLocator.settingsRepository.snapshot()
                 if (!s.islandEnabled) return@runCatching
@@ -111,14 +119,12 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * 应用屏幕方向锁定：默认开启时手机（smallestScreenWidthDp < 600）锁竖屏，平板 / 展开折叠屏等宽屏
-     * 或用户关闭开关时自由旋转。只在目标方向与当前 requestedOrientation 不同才赋值，避免无谓重建 / 闪屏。
+     * 应用屏幕方向锁定：开关开启时锁定竖屏；关闭时设为 UNSPECIFIED，不限制方向，
+     * 跟随系统旋转设置；需要转动时可用 GMI 左下角的安卓旋转按钮旋转。
+     * 只在目标方向与当前 requestedOrientation 不同才赋值，避免无谓重建 / 闪屏。
      */
     private fun applyOrientationLock(settings: Settings = ServiceLocator.settingsRepository.cached) {
-        val lockPortrait = shouldLockPortrait(
-            lockEnabled = settings.orientationLockEnabled,
-            smallestScreenWidthDp = resources.configuration.smallestScreenWidthDp,
-        )
+        val lockPortrait = shouldLockPortrait(lockEnabled = settings.orientationLockEnabled)
         val target = if (lockPortrait) {
             ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         } else {

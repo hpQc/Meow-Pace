@@ -355,8 +355,8 @@ private fun AppearanceGroup(s: Settings, vm: SettingsViewModel) {
             onChange = vm::setTaskWaterfall,
         )
         SettingSwitchRow(
-            label = "锁定竖屏方向",
-            subtitle = "默认开启，避免手机误旋转；平板或展开折叠屏等宽屏设备自动允许旋转",
+            label = "锁定方向",
+            subtitle = "开启时锁定竖屏，避免误旋转；关闭后不限制方向，需要转动时可在 GMI 左下角点击安卓旋转按钮",
             checked = s.orientationLockEnabled,
             onChange = vm::setOrientationLockEnabled,
         )

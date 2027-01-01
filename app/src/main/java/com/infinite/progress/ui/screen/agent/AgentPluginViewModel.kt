@@ -7,22 +7,19 @@ import com.infinite.progress.data.agent.AgentBridgeState
 import com.infinite.progress.data.agent.AgentPluginConfig
 import com.infinite.progress.data.agent.AgentPluginPermissions
 import com.infinite.progress.data.agent.AgentPluginPairing
-import com.infinite.progress.data.agent.AgentPluginPairingClient
 import com.infinite.progress.data.agent.AgentPluginRegistry
 import com.infinite.progress.data.agent.PermissionPreset
-import com.infinite.progress.data.agent.generateAgentToken
 import com.infinite.progress.data.model.Priority
 import com.infinite.progress.data.model.Task
 import com.infinite.progress.data.model.TaskStatus
 import com.infinite.progress.di.ServiceLocator
+import com.infinite.progress.util.AgentBridgeService
 import com.infinite.progress.util.DateUtils
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.util.UUID
 
 data class AgentPluginUiState(
@@ -31,17 +28,16 @@ data class AgentPluginUiState(
     val todayTasks: List<Task> = emptyList(),
     val auditEntries: List<AgentAuditEntry> = emptyList(),
     val message: String? = null,
-    /** 正在向 DSH 插件端提交反向配对。 */
+    /** 正在保存配对并准备连接电脑端。 */
     val pairingBusy: Boolean = false,
-    /** 最近一次反向配对成功的插件端地址（http://host:port）。 */
-    val pairedPcUrl: String? = null,
 )
 
 class AgentPluginViewModel : ViewModel() {
     private val store = ServiceLocator.agentPluginStore
-    private val bridge = ServiceLocator.agentPluginBridge
+    private val client = ServiceLocator.agentBridgeClient
     private val audit = ServiceLocator.agentPluginAudit
     private val taskRepo = ServiceLocator.taskRepository
+    private val appContext = ServiceLocator.appContext
 
     private val _ui = MutableStateFlow(AgentPluginUiState())
     val ui: StateFlow<AgentPluginUiState> = _ui.asStateFlow()
@@ -49,14 +45,15 @@ class AgentPluginViewModel : ViewModel() {
     val plugins = AgentPluginRegistry.builtIn
 
     init {
+        // 连接状态由前台服务（AgentBridgeService）驱动：它收集 store.config → client.sync。
+        // 这里只做 UI 镜像，不直接起连接，避免和 Service 生命周期打架。
         viewModelScope.launch {
             store.config.collect { cfg ->
                 _ui.update { it.copy(config = cfg) }
-                bridge.updatePermissions(cfg.permissions)
             }
         }
         viewModelScope.launch {
-            bridge.state.collect { b -> _ui.update { it.copy(bridge = b) } }
+            client.state.collect { b -> _ui.update { it.copy(bridge = b) } }
         }
         viewModelScope.launch {
             audit.entries.collect { list -> _ui.update { it.copy(auditEntries = list) } }
@@ -72,74 +69,47 @@ class AgentPluginViewModel : ViewModel() {
         }
     }
 
-    /** 开关插件：开启时自动生成授权 Token（若已有则保留，避免重复配对）并启动 0.0.0.0 局域网服务。 */
+    /** 开关协同桥：开启时由前台服务维持「手机 → 电脑端」WebSocket 连接并自动重连。 */
     fun setEnabled(enable: Boolean) = viewModelScope.launch {
         val cfg = _ui.value.config
         if (enable) {
-            val token = cfg.token.ifBlank { generateAgentToken() }
-            val result = bridge.start(
-                token = token,
-                permissions = cfg.permissions,
-                preferredPort = cfg.preferredPort,
-            )
-            result.onSuccess { st ->
-                store.saveEnabled(enabled = true, token = st.token, port = st.port)
-                _ui.update {
-                    it.copy(
-                        message = if (st.lanHost != null) {
-                            "已开启协同桥并自动生成授权码（${st.lanHost}:${st.port}）"
-                        } else {
-                            "已开启本机监听（127.0.0.1:${st.port}），连上 Wi-Fi 后重启服务可局域网访问"
-                        },
-                    )
-                }
-            }.onFailure { err ->
-                store.saveEnabled(enabled = false)
-                _ui.update { it.copy(message = "启动失败：${err.message ?: "未知错误"}") }
+            if (!cfg.paired) {
+                _ui.update { it.copy(message = "请先扫描 / 粘贴电脑端 DSH 面板上的配对二维码") }
+                return@launch
             }
+            store.saveEnabled(true)
+            AgentBridgeService.start(appContext)
+            _ui.update { it.copy(message = "已开启协同桥，正在连接电脑端 ${cfg.pcHost}:${cfg.pcPort}…") }
         } else {
-            bridge.stop()
-            store.saveEnabled(enabled = false)
+            AgentBridgeService.stop(appContext)
+            store.saveEnabled(false)
             _ui.update { it.copy(message = "已关闭 DSH 协同桥") }
         }
     }
 
-    /** 轮换授权 Token：旧 Token 立即失效。 */
-    fun rotateToken() = viewModelScope.launch {
-        val next = generateAgentToken()
-        store.saveToken(next)
-        bridge.rotateToken(next)
-        _ui.update { it.copy(message = "已重新生成授权 Token，旧 Token 已失效") }
-    }
-
     /**
-     * 反向配对：扫描 / 粘贴 DSH 插件端展示的配对二维码后，把手机端当前局域网地址与授权 Token
-     * POST 到插件端的 `/api/pair`（插件端配对 Token 校验通过即保存连接信息）。
+     * 扫码 / 粘贴电脑端配对码：保存电脑端地址与配对 Token 并启动前台服务连接。
+     * 配对码来自电脑端 DSH「喵步同行」面板的二维码（meowpace://pair?host=..&port=..&token=..）。
      */
     fun pairWithPlugin(raw: String) = viewModelScope.launch {
         val pairing = AgentPluginPairing.parse(raw)
         if (pairing == null) {
-            _ui.update { it.copy(message = "配对码无效：请扫描 DSH 插件端「配对二维码」，或粘贴完整插件配对码") }
+            _ui.update { it.copy(message = "配对码无效：请扫描电脑端 DSH 面板的配对二维码，或粘贴完整配对码（meowpace://pair?...）") }
             return@launch
         }
-        val st = _ui.value.bridge
-        val phoneUrl = st.lanUrl
-        if (!st.running || phoneUrl == null) {
-            _ui.update { it.copy(message = "请先打开上方「局域网服务」开关，并确认手机与电脑在同一 Wi-Fi") }
-            return@launch
-        }
-        _ui.update { it.copy(pairingBusy = true, message = "正在向 ${pairing.host}:${pairing.port} 发送配对信息…") }
-        val result = withContext(Dispatchers.IO) {
-            AgentPluginPairingClient.submit(pairing, phoneUrl, st.token)
-        }
-        audit.record("本地", "扫码配对 DSH 插件", result.ok, "${pairing.host}:${pairing.port}")
-        _ui.update {
-            it.copy(
-                pairingBusy = false,
-                pairedPcUrl = if (result.ok) pairing.baseUrl else it.pairedPcUrl,
-                message = result.message,
-            )
-        }
+        _ui.update { it.copy(pairingBusy = true, message = "已读取电脑端 ${pairing.host}:${pairing.port}，正在保存配对…") }
+        store.savePcTarget(pairing.host, pairing.port, pairing.token, enabled = true)
+        AgentBridgeService.start(appContext)
+        audit.record("本地", "配对 DSH 插件", true, "${pairing.host}:${pairing.port}")
+        _ui.update { it.copy(pairingBusy = false, message = "配对已保存，正在连接 ${pairing.host}:${pairing.port}…") }
+    }
+
+    /** 解除电脑端配对：清空地址与配对 Token，并关闭连接。 */
+    fun unpair() = viewModelScope.launch {
+        AgentBridgeService.stop(appContext)
+        store.clearPcTarget()
+        audit.record("本地", "解除 DSH 配对", true, "已清除电脑端地址与配对 Token")
+        _ui.update { it.copy(message = "已解除电脑端配对") }
     }
 
     /** 快捷切换权限档位。 */
@@ -164,8 +134,8 @@ class AgentPluginViewModel : ViewModel() {
     }
 
     private suspend fun savePermissions(next: AgentPluginPermissions) {
+        // 写入 DataStore 后，前台服务的 config 收集器会调用 client.sync → 把新权限发给电脑端。
         store.savePermissions(next)
-        bridge.updatePermissions(next)
         audit.record(
             "本地",
             "变更权限",

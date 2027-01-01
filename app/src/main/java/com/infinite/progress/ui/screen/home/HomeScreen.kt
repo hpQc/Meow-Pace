@@ -109,6 +109,7 @@ import com.infinite.progress.ui.nav.rememberTabLazyState
 import com.infinite.progress.ui.nav.rememberTabScrollState
 import com.infinite.progress.ui.theme.LocalMotionEnabled
 import com.infinite.progress.util.DateUtils
+import com.infinite.progress.util.LunarCalendar
 import com.infinite.progress.util.parseHexColorOrNull
 import com.infinite.progress.di.ServiceLocator
 import java.time.LocalDate
@@ -124,6 +125,8 @@ fun HomeScreen(
     onOpenTasks: (TaskFilterArg) -> Unit,
     onOpenAbout: () -> Unit = {},
     onOpenTask: (String, Rect) -> Unit = { _, _ -> },
+    /** 点击主页逾期提醒：切到任务页并自动滚到「逾期」分组。 */
+    onOpenOverdue: () -> Unit = {},
     vm: HomeViewModel = viewModel(),
 ) {
     val ui by vm.ui.collectAsStateWithLifecycle()
@@ -183,7 +186,7 @@ fun HomeScreen(
                     ) {
                         Column(Modifier.weight(1.5f), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                             // 今日工作台固定在最上面，不参与排序
-                            DashboardHero(overview = ui.overview, profile = profile, newVersion = ui.newVersionAvailable, onLinkGitHub = { rect -> linkOrigin = rect; linking = true }, onUnlinkGitHub = { vm.unlinkGitHub() }, onOpenTasks = { onOpenTasks(TaskFilterArg.Today) }, onOpenAbout = onOpenAbout)
+                            DashboardHero(overview = ui.overview, profile = profile, newVersion = ui.newVersionAvailable, overdueCount = ui.overdueCount, onOpenOverdue = onOpenOverdue, onLinkGitHub = { rect -> linkOrigin = rect; linking = true }, onUnlinkGitHub = { vm.unlinkGitHub() }, onOpenTasks = { onOpenTasks(TaskFilterArg.Today) }, onOpenAbout = onOpenAbout)
                             // 其余模块顺序由设置决定（默认：今日待办 → 贴片卡片 → 热力图）
                             ui.modules.order.filter { it != HomeModule.HEATMAP }.forEach { m ->
                                 when (m) {
@@ -240,7 +243,7 @@ fun HomeScreen(
                     ) {
                         // 今日工作台固定第一，下面的模块按设置顺序排（默认：今日待办 → 贴片卡片 → 热力图）
                         item(key = "hero") {
-                            DashboardHero(overview = ui.overview, profile = profile, newVersion = ui.newVersionAvailable, onLinkGitHub = { rect -> linkOrigin = rect; linking = true }, onUnlinkGitHub = { vm.unlinkGitHub() }, onOpenTasks = { onOpenTasks(TaskFilterArg.Today) }, onOpenAbout = onOpenAbout)
+                            DashboardHero(overview = ui.overview, profile = profile, newVersion = ui.newVersionAvailable, overdueCount = ui.overdueCount, onOpenOverdue = onOpenOverdue, onLinkGitHub = { rect -> linkOrigin = rect; linking = true }, onUnlinkGitHub = { vm.unlinkGitHub() }, onOpenTasks = { onOpenTasks(TaskFilterArg.Today) }, onOpenAbout = onOpenAbout)
                         }
                         ui.modules.order.forEach { m ->
                             when (m) {
@@ -360,6 +363,8 @@ private fun DashboardHero(
     overview: StatsOverview,
     profile: GitHubProfile?,
     newVersion: String?,
+    overdueCount: Int,
+    onOpenOverdue: () -> Unit,
     onLinkGitHub: (Rect) -> Unit,
     onUnlinkGitHub: () -> Unit,
     onOpenTasks: () -> Unit,
@@ -377,8 +382,8 @@ private fun DashboardHero(
         else -> "晚上好"
     }
     val today = DateUtils.logicalTodayDate()
-    val dow = arrayOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")[today.dayOfWeek.value - 1]
-    val dateStr = "${today.monthValue}月${today.dayOfMonth}日 · $dow"
+    // 年份 + 公历月日 + 周几 + 农历（节日优先，如「腊八」「春节」；平日常见「冬月廿四」「腊月初六」）
+    val dateStr = LunarCalendar.homeDateLine(today)
     val motionOn = LocalMotionEnabled.current
 
     // 整数步进：animateIntAsState 逐格跳到目标值，看起来是 0→…→100 在涨
@@ -428,18 +433,38 @@ private fun DashboardHero(
                     if (profile != null) ProfileChip(profile, onUnlinkGitHub) else LinkGitHubChip(onLinkGitHub)
                 }
                 Spacer(Modifier.height(6.dp))
-                // 问候名这一行：左边是名字，右边空位放 NEW 徽标（不再挤占右上角头像/名字）
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        if (profile != null) "$greeting，${profile.displayName}" else greeting,
-                        style = MaterialTheme.typography.headlineSmall,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (newVersion != null) {
-                        NewVersionBadge(newVersion, onOpenAbout)
+                // 问候语 + 日期放在左侧同一个容器里（靠左），右侧是独立的提醒列；
+                // 标签有无/多少都不影响左列位置，Row 高度由左列决定，不会被标签顶开。
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            if (profile != null) "$greeting，${profile.displayName}" else greeting,
+                            style = MaterialTheme.typography.headlineSmall,
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            dateStr,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    // 右侧提醒列：逾期与 NEW 同款胶囊样式、彼此独立渲染（NEW 不显示时逾期照常显示）；
+                    // 两者同在时纵向排列：逾期在上、NEW 在下，间距 8dp；右对齐使位置固定。
+                    Column(
+                        horizontalAlignment = Alignment.End,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (overdueCount > 0) {
+                            OverdueBadge(overdueCount, onOpenOverdue)
+                        }
+                        if (newVersion != null) {
+                            NewVersionBadge(newVersion, onOpenAbout)
+                        }
                     }
                 }
-                Text(dateStr, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(16.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
@@ -476,21 +501,52 @@ private fun DashboardHero(
     }
 }
 
+/**
+ * 主页卡片上的提醒胶囊统一容器：NEW 与逾期都用它，视觉完全一致
+ * （圆角胶囊 + error/onError：深色主题为浅粉底深红字，不刺眼；浅色主题为红底白字）。
+ * 每个提醒各自独立调用，不依赖另一个是否显示。
+ *
+ * 注意：这里刻意不用 `Surface(onClick=...)`——Material3 的点击版 Surface 会套一层 48dp 最小触控槽，
+ * 两个胶囊叠放时视觉间距会被撑到约 28dp，与效果图不符；改用普通 Surface + Modifier.clickable，
+ * 间距由外层 Column 的 spacedBy(8.dp) 精确控制。
+ */
 @Composable
-private fun NewVersionBadge(version: String, onClick: () -> Unit) {
+private fun HeroReminderBadge(text: String, description: String, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(50)
     Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(50),
+        shape = shape,
         color = MaterialTheme.colorScheme.error,
         contentColor = MaterialTheme.colorScheme.onError,
-        modifier = Modifier.semantics { contentDescription = "有新版本 $version，点击查看关于页" },
+        modifier = Modifier
+            .clip(shape)
+            .clickable(onClick = onClick)
+            .semantics { contentDescription = description },
     ) {
         Text(
-            "NEW v$version",
+            text,
             style = MaterialTheme.typography.labelSmall,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
         )
     }
+}
+
+@Composable
+private fun NewVersionBadge(version: String, onClick: () -> Unit) {
+    HeroReminderBadge(
+        text = "NEW v$version",
+        description = "有新版本 $version，点击查看关于页",
+        onClick = onClick,
+    )
+}
+
+/** 主页逾期提醒：与 NEW 徽标同款胶囊样式，独立调用；点击跳任务页并滚到「逾期」分组。 */
+@Composable
+private fun OverdueBadge(count: Int, onClick: () -> Unit) {
+    HeroReminderBadge(
+        text = "逾期 $count 项",
+        description = "有 $count 项逾期任务，点击查看逾期任务",
+        onClick = onClick,
+    )
 }
 
 @Composable

@@ -90,7 +90,7 @@ data class Settings(
     val motionEnabled: Boolean = true,
     /** 预测式返回（返回手势可预览上一页）；关闭后返回是普通切换。 */
     val predictiveBackEnabled: Boolean = true,
-    /** 屏幕方向锁定：默认开启（手机等窄屏锁竖屏；平板 / 展开折叠屏等宽屏自动允许旋转）。 */
+    /** 屏幕方向锁定（设置项名「锁定方向」）：默认开启（锁定竖屏）；关闭时不限制方向，可用 GMI 左下角的安卓旋转按钮旋转。 */
     val orientationLockEnabled: Boolean = true,
     val homeModuleOverview: Boolean = true,
     val homeModuleToday: Boolean = true,

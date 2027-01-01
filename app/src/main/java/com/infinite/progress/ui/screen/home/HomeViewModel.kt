@@ -16,6 +16,7 @@ import com.infinite.progress.di.ServiceLocator
 import com.infinite.progress.ui.screen.celebrateIfTodayAllDone
 import com.infinite.progress.ui.screen.createParsedTasks
 import com.infinite.progress.ui.screen.refreshPersistentProgressAfterTaskChange
+import com.infinite.progress.ui.screen.tasks.groupActiveTasks
 import com.infinite.progress.util.DateUtils
 import com.infinite.progress.util.ParsedTask
 import com.infinite.progress.util.span
@@ -56,6 +57,8 @@ data class HomeUiState(
     val modules: HomeModules = HomeModules(true, true, true),
     /** 有新版本时显示在「今日工作台」上的版本号；null = 不显示 NEW。 */
     val newVersionAvailable: String? = null,
+    /** 逾期任务数（与任务页「逾期」分组同一规则：进行中的非每日单日任务且计划日 < 今天）。 */
+    val overdueCount: Int = 0,
     val loading: Boolean = true,
     /** 下拉刷新进行中（首页顶部下拉时显示刷新指示器）。 */
     val refreshing: Boolean = false,
@@ -63,6 +66,16 @@ data class HomeUiState(
     val range: com.infinite.progress.util.StatsRange = com.infinite.progress.util.StatsRange.MONTH,
     val customSpan: com.infinite.progress.util.DateSpan? = null,
     val rangeStats: com.infinite.progress.data.model.RangeStats = com.infinite.progress.data.model.RangeStats(),
+)
+
+/** 首页 combine 的一次派生快照（设置 + 任务快照 → 一次算完，避免多个 collector 各自刷新）。 */
+private data class HomeSnapshot(
+    val modules: HomeModules,
+    val pending: List<Task>,
+    val done: List<Task>,
+    val archived: List<Task>,
+    val abandoned: List<Task>,
+    val overdueCount: Int,
 )
 
 class HomeViewModel : ViewModel() {
@@ -96,8 +109,10 @@ class HomeViewModel : ViewModel() {
                 }
                 // 与打卡页一致的手动顺序：sort 升序，退回创建时间倒序
                 val manualOrder = compareBy<Task> { it.sort }.thenByDescending { it.createdAt }
-                Triple(
-                    HomeModules(
+                // 逾期数与任务页「逾期」分组共用同一纯函数，避免首页提示数与点进去看到的不一致。
+                val overdueCount = groupActiveTasks(all, today).overdue.size
+                HomeSnapshot(
+                    modules = HomeModules(
                         overview = s.homeModuleOverview,
                         today = s.homeModuleToday,
                         heatmap = s.homeModuleHeatmap,
@@ -109,21 +124,22 @@ class HomeViewModel : ViewModel() {
                             s.newVersionAvailable?.takeUnless { it == "9.9.9" && !DebugConfig.enabled }
                         } else null,
                     ),
-                    pending.sortedWith(manualOrder) to completedToday.sortedWith(manualOrder),
-                    all.filter { it.status == TaskStatus.ARCHIVED }.take(5) to
-                        all.filter { it.status == TaskStatus.ABANDONED }.take(50),
+                    pending = pending.sortedWith(manualOrder),
+                    done = completedToday.sortedWith(manualOrder),
+                    archived = all.filter { it.status == TaskStatus.ARCHIVED }.take(5),
+                    abandoned = all.filter { it.status == TaskStatus.ABANDONED }.take(50),
+                    overdueCount = overdueCount,
                 )
-            }.collect { (modules, todayPair, otherPair) ->
-                val (pending, done) = todayPair
-                val (archived, abandoned) = otherPair
+            }.collect { snap ->
                 _ui.update {
                     it.copy(
-                        modules = modules,
-                        newVersionAvailable = modules.newVersion,
-                        todayTasks = pending,
-                        doneToday = done,
-                        archivedPreview = archived,
-                        abandoned = abandoned,
+                        modules = snap.modules,
+                        newVersionAvailable = snap.modules.newVersion,
+                        todayTasks = snap.pending,
+                        doneToday = snap.done,
+                        archivedPreview = snap.archived,
+                        abandoned = snap.abandoned,
+                        overdueCount = snap.overdueCount,
                     )
                 }
             }

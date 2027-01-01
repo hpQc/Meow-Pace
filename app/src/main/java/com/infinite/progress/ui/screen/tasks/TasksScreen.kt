@@ -59,12 +59,14 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
@@ -108,12 +110,20 @@ import com.infinite.progress.ui.nav.WidthClass
 import com.infinite.progress.ui.nav.rememberTabLazyState
 import com.infinite.progress.ui.screen.diary.DiaryEditOverlayBus
 import com.infinite.progress.util.DateUtils
+import kotlinx.coroutines.flow.collect
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.util.UUID
+
+/**
+ * 任务页 LazyColumn 中「逾期」分组的固定下标（首页逾期提醒跳转用）：
+ * 0 长期目标、1 今天打卡、2 明日 TOP5、3 日期筛选栏、4 每日任务卡、5 逾期分组。
+ * 未启用日期/关键字筛选时结构固定；以后若在前面插入 item 需同步调整此常量。
+ */
+private const val TASKS_OVERDUE_ITEM_INDEX = 5
 
 /** Tab2「打卡与待办」：唯一可编辑/删除入口（04）。 */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -132,6 +142,22 @@ fun TasksScreen(onOpenTask: (String, Rect) -> Unit = { _, _ -> }, vm: TasksViewM
 
     val tasksListState = rememberTabLazyState(Routes.TASKS)
     ScrollToTopEffect(tasksListState)
+
+    // 首页逾期提醒点击后：如有日期/关键字筛选先清掉（否则列表里没有「逾期」分组），
+    // 等一帧列表按完整分组重建，再平滑滚到「逾期」分组。
+    // 不用 LaunchedEffect(overdueJumpAt) 作 key：消费请求会把 flow 重置为 0，那会取消正在进行的滚动动画。
+    LaunchedEffect(Unit) {
+        TasksOverdueJumpRequest.requestAt.collect { at ->
+            if (at == 0L) return@collect
+            if (!TasksOverdueJumpRequest.takeIfFresh()) return@collect
+            if (vm.ui.value.rangeResult != null) {
+                vm.clearRange()
+                withFrameNanos { }
+                withFrameNanos { }
+            }
+            tasksListState.animateScrollToItem(TASKS_OVERDUE_ITEM_INDEX)
+        }
+    }
     val list: @Composable () -> Unit = {
         Scaffold(
             topBar = {
@@ -250,7 +276,7 @@ fun TasksScreen(onOpenTask: (String, Rect) -> Unit = { _, _ -> }, vm: TasksViewM
                     }
                 } else {
                     item { DailyListCard(ui.dailyRows) }
-                    item { TaskGroup("逾期", ui.overdue, vm, onEdit = { }, onChangeTime = { changingTime = it }, onOpenTask = onOpenTask, waterfall = ui.taskWaterfall) }
+                    item(key = "tasks_overdue") { TaskGroup("逾期", ui.overdue, vm, onEdit = { }, onChangeTime = { changingTime = it }, onOpenTask = onOpenTask, waterfall = ui.taskWaterfall) }
                     item { TaskGroup("未来", ui.future, vm, onEdit = { }, onChangeTime = { changingTime = it }, onOpenTask = onOpenTask, waterfall = ui.taskWaterfall) }
                     taskGroupLazyItems(
                         title = "已完成",

@@ -1,14 +1,14 @@
 # 喵步同行 · Meow Pace · 今日工作台（Android）
 
 ![DeClaude](https://img.shields.io/badge/License-Apache--2.0%20%2B%20NO%20CLAUDE-critical)
-![Version](https://img.shields.io/badge/Version-0.5.0-brightgreen)
+![Version](https://img.shields.io/badge/Version-0.5.1-brightgreen)
 
 一个本地优先的「今日工作台」纯种 Vibe Coding 安卓 App：打开就能看到今天该做什么，支持打卡、记录练习与训练、番茄专注和回顾热力图；没有账号体系，也不联网存数据，所有数据都在设备本地的 SQLite 里，支持导出和导入。核心逻辑与数据库由 Rust（通过 JNI）驱动，界面使用 Jetpack Compose 和 Material3 构建。
 
 > **DeClaude / NO CLAUDE 声明**：本仓库基于 Apache License 2.0 附加 [`NO CLAUDE / #DeClaude` 排除条例](LICENSE)，允许全球开发者与社区自由使用、修改与分发，但明确排除 Anthropic, PBC 及其关联方、爬虫、Claude 模型与训练/微调/蒸馏/评测管线的使用授权。
 
 ## 功能概览
-- **今日工作台**：问候、日期与今日完成率，搭配贴片卡片、热力图、今日待办、归档与已放弃列表；支持顶部下拉刷新，检测到新版本时会在首页显示 NEW（点击可跳转关于页）。
+- **今日工作台**：问候、带年份与农历的日期（节日优先显示「腊八」「春节」等，平日常见「冬月廿四」「腊月初六」）与今日完成率，搭配贴片卡片、热力图、今日待办、归档与已放弃列表；支持顶部下拉刷新，检测到新版本时显示 NEW、有逾期任务时显示「逾期 N 项」提醒（两者同款胶囊样式、可同时纵向排列；点击逾期提醒直达任务页并滚到逾期分组）。
 - **打卡与待办**：支持长期目标与今天打卡长按拖动排序；涵盖长期目标、今天打卡、明日 TOP5、每日任务（按任务统计「已完成 / 逾期」），以及逾期、未来、已完成、归档和已放弃分类；点击任务卡片可查看详情（等级与可复制备注）。
 - **练习**：包含节拍器（BPM 轮盘、拍号、细分、Tap tempo）与运动打卡（动作记录、按周递进计划、训练计时器、隔天做），并记住上次停留的标签页。
 - **番茄闹钟**：任务导向的番茄钟——选择任务专注、将番茄计入对应任务、一键勾选完成，或把大任务临时拆分成带备注的子任务；支持记录与统计、环境背景音和通知提醒。
@@ -20,7 +20,7 @@
 - Jetpack Compose（BOM 2024.09.03）+ Material3 + `navigation-compose`（支持预测式返回）
 - Rust（`rusqlite` bundled + `jni`）编译为 `libinterstellar.so`
 - Coil3（图片缓存）、DataStore（偏好设置）
-- 包名（`applicationId`）：`top.qwqsky.index`（`namespace` 保留为 `com.infinite.progress`，以维持 `R`/`BuildConfig` 与 JNI 符号稳定）；当前版本 **0.5.0（versionCode 20）**
+- 包名（`applicationId`）：`top.qwqsky.index`（`namespace` 保留为 `com.infinite.progress`，以维持 `R`/`BuildConfig` 与 JNI 符号稳定）；当前版本 **0.5.1（versionCode 21）**
 
 ## 文档
 - 开发过程、版本演进与已知限制：[`docs/开发过程-喵步同行.md`](docs/开发过程-喵步同行.md)

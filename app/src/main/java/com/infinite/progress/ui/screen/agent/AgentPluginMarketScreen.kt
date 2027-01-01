@@ -77,7 +77,7 @@ fun AgentPluginMarketScreen(
         ) {
             item {
                 Text(
-                    "内置协同插件列表（本地局域网直连，不经云端中继）。开启时自动生成随机授权 Token，默认仅允许读取与完成任务。",
+                    "内置协同插件列表（局域网直连，手机主动连电脑端 WebSocket，不经云端中继）。开启后由前台服务保持连接并自动重连，默认仅允许读取与完成任务。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -85,8 +85,9 @@ fun AgentPluginMarketScreen(
             items(vm.plugins, key = { it.id }) { plugin ->
                 BuiltInPluginCard(
                     plugin = plugin,
-                    running = ui.bridge.running,
-                    address = ui.bridge.lanUrl ?: ui.bridge.localUrl,
+                    enabled = ui.config.enabled && ui.config.paired,
+                    connected = ui.bridge.connected,
+                    address = ui.bridge.pcLabel,
                     presetLabel = ui.config.permissions.preset.label,
                     onToggle = { vm.setEnabled(it) },
                     onOpen = { onOpenPanel(plugin.id) },
@@ -110,7 +111,7 @@ fun AgentPluginMarketScreen(
                         )
                         Spacer(Modifier.width(12.dp))
                         Text(
-                            "首版仅包含内置列表；后续 OpenCode / 其他 Agent 可复用同一 HTTP_LAN v1 协议直接接入。",
+                            "首版仅包含内置列表；后续 OpenCode / 其他 Agent 可复用同一 `dsh-agent-bridge` v2 协议（WebSocket /agent/ws）直接接入。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -124,7 +125,8 @@ fun AgentPluginMarketScreen(
 @Composable
 private fun BuiltInPluginCard(
     plugin: AgentPluginManifest,
-    running: Boolean,
+    enabled: Boolean,
+    connected: Boolean,
     address: String?,
     presetLabel: String,
     onToggle: (Boolean) -> Unit,
@@ -141,7 +143,7 @@ private fun BuiltInPluginCard(
                 Icon(
                     AppIcons.Bolt,
                     contentDescription = null,
-                    tint = if (running) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    tint = if (connected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(24.dp),
                 )
                 Spacer(Modifier.width(10.dp))
@@ -153,7 +155,7 @@ private fun BuiltInPluginCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Switch(checked = running, onCheckedChange = onToggle)
+                Switch(checked = enabled, onCheckedChange = onToggle)
             }
             Text(
                 plugin.description,
@@ -166,7 +168,15 @@ private fun BuiltInPluginCard(
             ) {
                 AssistChip(
                     onClick = onOpen,
-                    label = { Text(if (running) "运行中" else "未启用") },
+                    label = {
+                        Text(
+                            when {
+                                enabled && connected -> "已连接"
+                                enabled -> "连接中 / 重连中"
+                                else -> "未启用"
+                            },
+                        )
+                    },
                 )
                 AssistChip(
                     onClick = onOpen,

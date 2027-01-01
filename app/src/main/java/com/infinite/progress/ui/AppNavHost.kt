@@ -72,6 +72,7 @@ import com.infinite.progress.ui.screen.omikuji.OmikujiScreen
 import com.infinite.progress.ui.screen.pomodoro.PomodoroScreen
 import com.infinite.progress.ui.screen.practice.PracticeScreen
 import com.infinite.progress.ui.screen.settings.SettingsScreen
+import com.infinite.progress.ui.screen.tasks.TasksOverdueJumpRequest
 import com.infinite.progress.ui.screen.tasks.TasksScreen
 import com.infinite.progress.ui.theme.LocalMotionEnabled
 import com.infinite.progress.util.PomodoroOpenRequest
@@ -637,6 +638,11 @@ private fun AppNavGraph(
                     onOpenTasks = { onOpenTab(Routes.TASKS) },
                     onOpenAbout = { onOpenSecondary(Routes.ABOUT) },
                     onOpenTask = { id, rect -> TaskDetailOverlayBus.open(id, rect) },
+                    onOpenOverdue = {
+                        // 先登记「滚到逾期」请求再切 Tab：任务页组合后会消费它并滚到「逾期」分组。
+                        TasksOverdueJumpRequest.request()
+                        onOpenTab(Routes.TASKS)
+                    },
                 )
             }
         }

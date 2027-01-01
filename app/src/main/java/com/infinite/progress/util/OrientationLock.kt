@@ -2,8 +2,7 @@ package com.infinite.progress.util
 
 /**
  * 屏幕方向锁定判定（纯函数，便于单测）：
- * 开关开启且为手机等窄屏（`smallestScreenWidthDp < 600`）时才锁竖屏；
- * 平板 / 展开折叠屏等宽屏（>= 600dp）或用户关闭开关时，返回 false（自由旋转）。
+ * 开关开启时锁定竖屏方向；关闭后不限制方向（由系统 / 外部旋转按钮决定，如 GMI 左下角的安卓旋转按钮）。
+ * 不再按屏幕宽度区分手机与平板，行为与「锁定方向」这一名称一致。
  */
-fun shouldLockPortrait(lockEnabled: Boolean, smallestScreenWidthDp: Int): Boolean =
-    lockEnabled && smallestScreenWidthDp < 600
+fun shouldLockPortrait(lockEnabled: Boolean): Boolean = lockEnabled

@@ -1,10 +1,5 @@
 package com.infinite.progress.data.agent
 
-import com.infinite.progress.data.AppJson
-import kotlinx.serialization.Serializable
-import kotlinx.serialization.encodeToString
-import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLDecoder
 
 /**
@@ -12,6 +7,8 @@ import java.net.URLDecoder
  *
  * 载荷形如 `meowpace://pair?host=192.168.1.5&port=8790&token=<插件端配对 Token>`；
  * 也兼容 `http://host:port/api/pair?token=...`、`host:port#t=token` 等写法。
+ *
+ * 手机扫码后把 `host:port` 存为电脑端 WebSocket 服务地址，把 `token` 存为 `/agent/ws` 握手鉴权 Token。
  */
 data class AgentPluginPairing(
     val host: String,
@@ -74,52 +71,5 @@ data class AgentPluginPairing(
 
         private fun decode(s: String): String =
             runCatching { URLDecoder.decode(s, "UTF-8") }.getOrDefault(s)
-    }
-}
-
-@Serializable
-private data class AgentPluginPairRequest(
-    val pairingToken: String,
-    val baseUrl: String,
-    val token: String,
-    val app: String = "喵步同行",
-    val protocolVersion: Int = 1,
-)
-
-/** 手机端向 DSH 插件 `POST /api/pair` 提交自己的局域网地址 + 授权 Token，完成反向配对。 */
-object AgentPluginPairingClient {
-    data class Result(val ok: Boolean, val message: String)
-
-    fun submit(pairing: AgentPluginPairing, phoneBaseUrl: String, phoneToken: String): Result {
-        var conn: HttpURLConnection? = null
-        return try {
-            conn = (URL(pairing.pairEndpoint).openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                connectTimeout = 5000
-                readTimeout = 5000
-                doOutput = true
-                setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            }
-            val body = AppJson.encodeToString(
-                AgentPluginPairRequest(
-                    pairingToken = pairing.token,
-                    baseUrl = phoneBaseUrl,
-                    token = phoneToken,
-                ),
-            )
-            conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-            val code = conn.responseCode
-            if (code in 200..299) {
-                Result(true, "配对成功：DSH 插件已保存手机端连接信息")
-            } else {
-                val err = runCatching { conn.errorStream?.bufferedReader()?.use { it.readText() } }.getOrNull()
-                val tail = err?.takeIf { it.isNotBlank() }?.let { "：${it.take(200)}" } ?: ""
-                Result(false, "配对失败（HTTP $code）$tail")
-            }
-        } catch (e: Exception) {
-            Result(false, "配对失败：${e.message ?: "网络异常"}")
-        } finally {
-            conn?.disconnect()
-        }
     }
 }

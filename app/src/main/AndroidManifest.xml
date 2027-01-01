@@ -15,6 +15,8 @@
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!-- DSH 协同桥前台服务：引导用户关闭电池优化 -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- 猫猫提醒保活：开机 / App 更新后自动把守护服务拉回来 -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" tools:ignore="QueryAllPackagesPermission" />
@@ -104,6 +106,26 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="screen_time_reminder_overlay" />
         </service>
+        <!-- DSH 协同桥前台服务：手机主动连电脑端 /agent/ws，息屏/切后台保持连接（specialUse） -->
+        <service
+            android:name=".util.AgentBridgeService"
+            android:exported="false"
+            android:stopWithTask="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="lan_agent_bridge" />
+        </service>
+        <!-- 协同桥保活：开机 / 覆盖安装 / 兜底闹钟后重启前台服务 -->
+        <receiver
+            android:name=".util.AgentBridgeRestartReceiver"
+            android:exported="true"
+            android:enabled="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
         <!-- 猫猫提醒保活：开机 / 覆盖安装 / 兜底闹钟后重启守护服务 -->
         <receiver
             android:name=".util.CatWatchRestartReceiver"

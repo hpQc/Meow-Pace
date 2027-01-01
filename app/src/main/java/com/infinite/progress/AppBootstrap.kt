@@ -3,7 +3,6 @@ package com.infinite.progress
 import android.content.Context
 import android.util.Log
 import com.infinite.progress.data.DebugConfig
-import com.infinite.progress.data.agent.generateAgentToken
 import com.infinite.progress.di.ServiceLocator
 import com.infinite.progress.rust.NativeBridge
 import kotlinx.coroutines.CoroutineScope
@@ -11,7 +10,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -45,22 +43,9 @@ object AppBootstrap {
             // 放在设置预热之后，创建时就能用上用户已保存的时长配置。
             runCatching { ServiceLocator.ensurePomodoro() }
                 .onFailure { Log.w(TAG, "ensurePomodoro failed", it) }
-            // 联动服务开关持久化：若上次退出前保持开启，启动后自动恢复监听端口与原 Token。
-            runCatching {
-                val cfg = ServiceLocator.agentPluginStore.config.first()
-                if (cfg.enabled) {
-                    val token = cfg.token.ifBlank { generateAgentToken() }
-                    ServiceLocator.agentPluginBridge.start(
-                        token = token,
-                        permissions = cfg.permissions,
-                        preferredPort = cfg.preferredPort,
-                    ).onSuccess { st ->
-                        if (cfg.token.isBlank() || cfg.preferredPort != st.port) {
-                            ServiceLocator.agentPluginStore.saveEnabled(true, st.token, st.port)
-                        }
-                    }.onFailure { Log.w(TAG, "auto-start agentPluginBridge failed", it) }
-                }
-            }.onFailure { Log.w(TAG, "agentPluginBridge restore failed", it) }
+            // DSH 协同桥已改为「手机主动连电脑端 WebSocket」：连接由前台服务 AgentBridgeService
+            // 维护，开机 / App 回到前台时按 DataStore 配置拉起（见 MainActivity.onResume 与
+            // AgentBridgeRestartReceiver）；此处不再直接启动任何监听端口。
             _ready.value = true
         }
     }

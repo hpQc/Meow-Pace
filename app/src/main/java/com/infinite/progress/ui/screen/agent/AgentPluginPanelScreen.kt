@@ -5,13 +5,13 @@ package com.infinite.progress.ui.screen.agent
 import android.Manifest
 import android.app.Activity
 import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.core.content.ContextCompat
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -50,25 +50,23 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.infinite.progress.data.agent.PermissionPreset
 import com.infinite.progress.ui.icons.AppIcons
-import com.infinite.progress.ui.screen.settings.QrCode
 import com.infinite.progress.util.DateUtils
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** DSH 协同面板：局域网配对（0.0.0.0 + 自动 Token + QR）、权限切换、今日任务联动与审计记录。 */
+/**
+ * DSH 协同面板（v2：手机主动连电脑端 WebSocket）：
+ * 扫码配对电脑端 → 前台服务保持连接（息屏/切后台自动重连）→ 权限切换 → 今日任务联动 → 审计记录。
+ */
 @Composable
 fun AgentPluginPanelScreen(
     onBack: () -> Unit,
@@ -76,7 +74,6 @@ fun AgentPluginPanelScreen(
 ) {
     val ui by vm.ui.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
-    val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
     var newTaskTitle by remember { mutableStateOf("") }
     val timeFmt = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
@@ -153,7 +150,7 @@ fun AgentPluginPanelScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // 0) 反向配对入口：DSH 插件端展示二维码 → 手机扫码 / 粘贴插件配对码
+            // 0) 配对入口：电脑端 DSH 面板展示二维码 → 手机扫码 / 粘贴配对码
             item {
                 Surface(
                     shape = RoundedCornerShape(24.dp),
@@ -163,7 +160,7 @@ fun AgentPluginPanelScreen(
                     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("扫码配对电脑端", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            "扫 DSH 面板二维码，或粘贴配对码。",
+                            "手机主动连接电脑端（WebSocket），电脑无需访问手机。在电脑 DSH 的「喵步同行」面板点「配对二维码」，扫码或粘贴配对码即可；配对一次后会自动重连。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -192,18 +189,27 @@ fun AgentPluginPanelScreen(
                         scanHint?.let {
                             Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                         }
-                        ui.pairedPcUrl?.let {
-                            Text(
-                                "已配对插件端：$it",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
+                        val pcLabel = ui.bridge.pcLabel ?: ui.config.pcHost.takeIf { it.isNotBlank() }?.let {
+                            "$it:${ui.config.pcPort}"
+                        }
+                        if (pcLabel != null) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    "已配对电脑端：$pcLabel",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                TextButton(onClick = { vm.unpair() }, enabled = !ui.pairingBusy) {
+                                    Text("解除配对")
+                                }
+                            }
                         }
                     }
                 }
             }
 
-            // 1) 服务与配对卡片
+            // 1) 协同桥开关与连接状态
             item {
                 Surface(
                     shape = RoundedCornerShape(24.dp),
@@ -212,87 +218,56 @@ fun AgentPluginPanelScreen(
                 ) {
                     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            val bridgeEnabled = ui.config.enabled && ui.config.paired
                             Column(Modifier.weight(1f)) {
                                 Text(
-                                    if (ui.bridge.running) "局域网服务已开启" else "服务未开启",
+                                    if (bridgeEnabled) "协同桥已开启" else "协同桥未开启",
                                     style = MaterialTheme.typography.titleMedium,
                                 )
                                 Text(
-                                    if (ui.bridge.running) "端口 ${ui.bridge.port} · 仅限局域网"
-                                    else "开启后自动记住状态，重启 App 自动恢复",
+                                    ui.bridge.statusText,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = if (ui.bridge.connected) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                            Switch(checked = ui.bridge.running, onCheckedChange = { vm.setEnabled(it) })
+                            Switch(checked = bridgeEnabled, onCheckedChange = { vm.setEnabled(it) })
                         }
 
                         if (!ui.bridge.error.isNullOrBlank()) {
                             Text(
-                                "异常：${ui.bridge.error}",
+                                "最近错误：${ui.bridge.error}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.error,
                             )
                         }
 
-                        if (ui.bridge.running) {
+                        if (ui.bridge.connected && ui.bridge.connectedAt > 0L) {
                             HorizontalDivider()
-                            val lanUrl = ui.bridge.lanUrl
-                            val localUrl = ui.bridge.localUrl
-                            val token = ui.bridge.token
-                            if (lanUrl != null) {
-                                InfoLine("局域网地址", lanUrl) {
-                                    clipboard.setText(AnnotatedString(lanUrl))
-                                }
-                            } else {
-                                Text(
-                                    "暂未检测到 Wi-Fi 私有 IPv4，可通过 adb reverse 访问本机地址。",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                            Text(
+                                "已连接 ${ui.bridge.pcLabel ?: ""} · ${timeFmt.format(Date(ui.bridge.connectedAt))} 起 · 断线自动重连",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            OutlinedButton(onClick = { requestIgnoreBattery(context) }) {
+                                Text("忽略电池优化")
                             }
-                            if (localUrl != null) {
-                                InfoLine("本机地址", localUrl) {
-                                    clipboard.setText(AnnotatedString(localUrl))
-                                }
-                            }
-                            InfoLine("授权 Token", token, monospace = true) {
-                                clipboard.setText(AnnotatedString(token))
-                            }
-                            Row(
-                                Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                OutlinedButton(onClick = { vm.rotateToken() }) {
-                                    Icon(AppIcons.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("轮换 Token")
-                                }
-                                ui.bridge.pairingQrPayload?.let { payload ->
-                                    OutlinedButton(onClick = { clipboard.setText(AnnotatedString(payload)) }) {
-                                        Text("复制配对串")
-                                    }
-                                }
-                            }
-                            ui.bridge.pairingQrPayload?.let { payload ->
-                                Row(
-                                    Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                ) {
-                                    Surface(shape = RoundedCornerShape(12.dp), color = Color.White) {
-                                        AgentQrCanvas(payload, Modifier.size(120.dp).padding(6.dp))
-                                    }
-                                    Text(
-                                        "手机端配对码（备用），供电脑端手动粘贴。",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                }
+                            TextButton(onClick = { openAppDetails(context) }) {
+                                Text("应用详情（自启动/省电）")
                             }
                         }
+                        Text(
+                            "前台服务保持连接，不持有 Wi-Fi 锁、不轮询；断线按 1 秒→最长 5 分钟退避重连，网络恢复或回到 App 立即重试。息屏且电脑端离线约 30 秒后暂停重试（夜间关电脑零网络活动），亮屏、解锁或切网后自动重连。澎湃 OS / MIUI 还需在「应用详情」里允许自启动，并把省电策略设为「无限制」，否则后台仍可能被系统清理。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
             }
@@ -308,7 +283,7 @@ fun AgentPluginPanelScreen(
                     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("权限范围", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            "禁止删除任务或清空数据库。",
+                            "禁止删除任务或清空数据库；权限变更会实时同步到电脑端。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -472,21 +447,25 @@ fun AgentPluginPanelScreen(
     }
 }
 
-@Composable
-private fun InfoLine(label: String, value: String, monospace: Boolean = false, onCopy: () -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(
-                value,
-                style = MaterialTheme.typography.bodyMedium.copy(
-                    fontFamily = if (monospace) FontFamily.Monospace else FontFamily.Default,
-                ),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        TextButton(onClick = onCopy) { Text("复制") }
+private fun requestIgnoreBattery(context: Context) {
+    try {
+        val intent = Intent(
+            Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+            Uri.parse("package:${context.packageName}"),
+        )
+        context.startActivity(intent)
+    } catch (_: Exception) {
+        runCatching { context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
+    }
+}
+
+private fun openAppDetails(context: Context) {
+    runCatching {
+        val intent = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.parse("package:${context.packageName}"),
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(intent)
     }
 }
 
@@ -498,29 +477,5 @@ private fun PermSwitchRow(title: String, subtitle: String, checked: Boolean, onC
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Switch(checked = checked, onCheckedChange = onChange)
-    }
-}
-
-@Composable
-private fun AgentQrCanvas(content: String, modifier: Modifier = Modifier) {
-    val matrix = remember(content) { runCatching { QrCode.encode(content) }.getOrNull() }
-    Canvas(modifier) {
-        drawRect(Color.White)
-        val m = matrix ?: return@Canvas
-        val n = m.size
-        val quiet = 2
-        val total = n + quiet * 2
-        val cell = minOf(size.width, size.height) / total
-        val left = (size.width - total * cell) / 2f
-        val top = (size.height - total * cell) / 2f
-        for (y in 0 until n) for (x in 0 until n) {
-            if (m[y][x]) {
-                drawRect(
-                    color = Color(0xFF111111),
-                    topLeft = Offset(left + (x + quiet) * cell, top + (y + quiet) * cell),
-                    size = Size(cell + 0.3f, cell + 0.3f),
-                )
-            }
-        }
     }
 }
